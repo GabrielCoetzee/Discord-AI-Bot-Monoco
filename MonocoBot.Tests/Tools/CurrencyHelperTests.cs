@@ -32,41 +32,4 @@ public class CurrencyHelperTests : IDisposable
         var result = CurrencyHelper.GetSteamCountryCode(currency);
         Assert.Equal(expected, result);
     }
-
-    [Fact]
-    public async Task GetExchangeRateAsync_SameCurrency_ReturnsOne()
-    {
-        var result = await CurrencyHelper.GetExchangeRateAsync("USD", "USD");
-        Assert.Equal(1.0, result);
-    }
-
-    [Fact]
-    public async Task GetExchangeRateAsync_ValidResponse_ReturnsRate()
-    {
-        _httpTest.ForCallsTo("https://open.er-api.com/*")
-            .RespondWithJson(new { rates = new Dictionary<string, double> { ["ZAR"] = 18.5 } });
-
-        var result = await CurrencyHelper.GetExchangeRateAsync("USD", "ZAR");
-        Assert.Equal(18.5, result);
-    }
-
-    [Fact]
-    public async Task GetExchangeRateAsync_ApiFailure_ReturnsNull()
-    {
-        _httpTest.ForCallsTo("https://open.er-api.com/*")
-            .RespondWith(status: 500);
-
-        var result = await CurrencyHelper.GetExchangeRateAsync("USD", "ZAR");
-        Assert.Null(result);
-    }
-
-    [Fact]
-    public async Task GetExchangeRateAsync_MissingRate_ReturnsNull()
-    {
-        _httpTest.ForCallsTo("https://open.er-api.com/*")
-            .RespondWithJson(new { rates = new Dictionary<string, double>() });
-
-        var result = await CurrencyHelper.GetExchangeRateAsync("USD", "ZAR");
-        Assert.Null(result);
-    }
 }

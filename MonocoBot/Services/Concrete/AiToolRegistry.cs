@@ -8,26 +8,31 @@ public class AiToolRegistry : IAiToolRegistry
     private readonly IReadOnlyList<AITool> _tools;
 
     public AiToolRegistry(
-        PdfTools pdfTools,
-        CodeRunnerTools codeRunnerTools,
         WebSearchTools webSearchTools,
         SteamTools steamTools,
         DateTimeTools dateTimeTools,
-        WeatherTools weatherTools)
+        WeatherTools weatherTools,
+        ConversationTools conversationTools,
+        MemoryTools memoryTools,
+        DirectoryTools directoryTools,
+        MessengerTools messengerTools)
     {
         _tools =
         [
-            AIFunctionFactory.Create(pdfTools.CreatePdf),
-            AIFunctionFactory.Create(codeRunnerTools.RunCSharpCode),
             AIFunctionFactory.Create(webSearchTools.SearchWeb),
             AIFunctionFactory.Create(webSearchTools.ReadWebPage),
-            AIFunctionFactory.Create(steamTools.GetLocalProfileData),
-            AIFunctionFactory.Create(steamTools.LookupGameDeals),
             AIFunctionFactory.Create(steamTools.LookupSteamPrice),
-            AIFunctionFactory.Create(dateTimeTools.GetCurrentDateTime),
             AIFunctionFactory.Create(dateTimeTools.ConvertTimezone),
             AIFunctionFactory.Create(weatherTools.GetCurrentWeather),
             AIFunctionFactory.Create(weatherTools.GetWeatherForecast),
+            AIFunctionFactory.Create(conversationTools.ReadChannelHistory),
+            AIFunctionFactory.Create(memoryTools.Remember),
+            AIFunctionFactory.Create(memoryTools.Recall),
+            AIFunctionFactory.Create(memoryTools.Forget),
+            AIFunctionFactory.Create(directoryTools.FindUser),
+            AIFunctionFactory.Create(messengerTools.SendDirectMessage),
+            AIFunctionFactory.Create(messengerTools.SendChannelMessage),
+            AIFunctionFactory.Create(messengerTools.ScheduleMessage),
         ];
     }
 

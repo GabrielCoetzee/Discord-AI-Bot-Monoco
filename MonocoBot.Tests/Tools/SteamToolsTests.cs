@@ -1,6 +1,4 @@
 using Flurl.Http.Testing;
-using Microsoft.Extensions.Options;
-using MonocoBot.Configuration;
 using MonocoBot.Tools;
 
 namespace MonocoBot.Tests.Tools;
@@ -8,63 +6,9 @@ namespace MonocoBot.Tests.Tools;
 public class SteamToolsTests : IDisposable
 {
     private readonly HttpTest _httpTest = new();
-    private readonly SteamTools _tools;
-
-    public SteamToolsTests()
-    {
-        var options = Options.Create(new BotOptions { IsThereAnyDealApiKey = "test-key" });
-        _tools = new SteamTools(options);
-    }
+    private readonly SteamTools _tools = new();
 
     public void Dispose() => _httpTest.Dispose();
-
-    [Fact]
-    public async Task LookupGameDeals_NoResults_ReturnsNotFoundMessage()
-    {
-        _httpTest.ForCallsTo("https://api.isthereanydeal.com/games/search/*")
-            .RespondWithJson(Array.Empty<object>());
-
-        var result = await _tools.LookupGameDeals("NonexistentGame");
-
-        Assert.Contains("No games found", result);
-    }
-
-    [Fact]
-    public async Task LookupGameDeals_WithDeals_ReturnsFormattedDeals()
-    {
-        _httpTest.ForCallsTo("https://api.isthereanydeal.com/games/search/*")
-            .RespondWithJson(new[]
-            {
-                new { id = "game1", title = "Test Game", slug = "test-game" }
-            });
-        _httpTest.ForCallsTo("https://open.er-api.com/*")
-            .RespondWithJson(new { rates = new Dictionary<string, double> { ["ZAR"] = 18.5 } });
-        _httpTest.ForCallsTo("https://api.isthereanydeal.com/games/prices/*")
-            .RespondWithJson(new[]
-            {
-                new
-                {
-                    id = "game1",
-                    deals = new[]
-                    {
-                        new
-                        {
-                            shop = new { name = "Steam" },
-                            price = new { amount = 10.0 },
-                            regular = new { amount = 20.0 },
-                            cut = 50,
-                            url = "https://store.steampowered.com/app/123"
-                        }
-                    }
-                }
-            });
-
-        var result = await _tools.LookupGameDeals("Test Game", "ZAR");
-
-        Assert.Contains("Test Game", result);
-        Assert.Contains("Steam", result);
-        Assert.Contains("-50%", result);
-    }
 
     [Fact]
     public async Task LookupSteamPrice_NoResults_ReturnsNotFoundMessage()
@@ -98,25 +42,79 @@ public class SteamToolsTests : IDisposable
     }
 
     [Fact]
-    public void GetLocalProfileData_NoFile_ReturnsNoFileMessage()
+    public async Task LookupSteamPrice_UsesRegionalPricingRatherThanConvertingCurrency()
     {
-        // Run from test directory where steam_profiles.json won't exist
-        var result = _tools.GetLocalProfileData("testuser");
-        // Either "No steam_profiles.json file found" or "Profile not found" depending on test environment
-        Assert.True(
-            result.Contains("No steam_profiles.json file found") ||
-            result.Contains("not found"),
-            $"Unexpected result: {result}");
+        _httpTest.ForCallsTo("https://store.steampowered.com/api/storesearch/*")
+            .RespondWithJson(new
+            {
+                total = 1,
+                items = new[] { new { id = 123, name = "Regional Game" } }
+            });
+        _httpTest.ForCallsTo("https://store.steampowered.com/api/appdetails*")
+            .RespondWithJson(new Dictionary<string, object>
+            {
+                ["123"] = new
+                {
+                    success = true,
+                    data = new
+                    {
+                        is_free = false,
+                        price_overview = new
+                        {
+                            currency = "ZAR",
+                            final = 24900,
+                            initial = 49900,
+                            discount_percent = 50
+                        }
+                    }
+                }
+            });
+
+        var result = await _tools.LookupSteamPrice("Regional Game", "ZAR");
+
+        Assert.Contains("-50%", result);
+        Assert.Contains("R249.00", result);
+        _httpTest.ShouldNotHaveCalled("https://open.er-api.com/*");
     }
 
     [Fact]
-    public async Task LookupGameDeals_NoApiKey_ReturnsConfigError()
+    public async Task LookupSteamPrice_ForeignCurrency_ReportsSteamsOwnCurrencyWithoutConverting()
     {
-        var options = Options.Create(new BotOptions { IsThereAnyDealApiKey = "" });
-        var tools = new SteamTools(options);
+        // Steam sets regional prices independently, so converting its figure by exchange rate
+        // would invent a price Steam never charges. Unmapped currencies fall back to cc=za.
+        _httpTest.ForCallsTo("https://store.steampowered.com/api/storesearch/*")
+            .RespondWithJson(new { total = 1, items = new[] { new { id = 123, name = "Regional Game" } } });
+        _httpTest.ForCallsTo("https://store.steampowered.com/api/appdetails*")
+            .RespondWithJson(new Dictionary<string, object>
+            {
+                ["123"] = new
+                {
+                    success = true,
+                    data = new
+                    {
+                        is_free = false,
+                        price_overview = new { currency = "ZAR", final = 24900, initial = 24900, discount_percent = 0 }
+                    }
+                }
+            });
 
-        var result = await tools.LookupGameDeals("any game");
+        var result = await _tools.LookupSteamPrice("Regional Game", "SEK");
 
-        Assert.Contains("API key is not configured", result);
+        Assert.Contains("R249.00", result);
+        Assert.Contains("SEK has no Steam region I can query", result);
+        Assert.Contains("ZA store priced in ZAR", result);
+        _httpTest.ShouldNotHaveCalled("https://open.er-api.com/*");
+    }
+
+    [Fact]
+    public async Task LookupSteamPrice_PassesCountryCodeForRequestedCurrency()
+    {
+        _httpTest.ForCallsTo("https://store.steampowered.com/api/storesearch/*")
+            .RespondWithJson(new { total = 0, items = Array.Empty<object>() });
+
+        await _tools.LookupSteamPrice("Anything", "GBP");
+
+        _httpTest.ShouldHaveCalled("https://store.steampowered.com/api/storesearch/*")
+            .WithQueryParam("cc", "gb");
     }
 }

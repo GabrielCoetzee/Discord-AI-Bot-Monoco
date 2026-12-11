@@ -9,14 +9,13 @@ Mention the bot or DM it and it will respond with context-aware, multi-turn conv
 ## Features
 
 - **Multi-provider AI** — Supports OpenAI, Azure OpenAI (Azure AI Foundry), and local Ollama models.
-- **Conversational memory** — Maintains per-channel conversation history with configurable limits. Say `clear` or `reset` to start fresh.
-- **Steam integration** — Look up public Steam profiles, game libraries, wishlists, and recently played games via the Steam Web API. For private profiles, a local `steam_profiles.json` fallback provides manually-configured data.
-- **Game deal lookups** — Search for current prices and deals for any game across stores (powered by IsThereAnyDeal).
-- **PDF generation** — Create formatted PDF documents (headings, bullet lists, paragraphs) using QuestPDF. Files are automatically attached to the reply.
-- **C# code execution** — Run C# snippets in a sandboxed Roslyn scripting environment with a 30-second timeout.
-- **Web search & page reading** — Search the web via DuckDuckGo and fetch the text content of any public URL.
-- **Date/time utilities** — Get the current time in any timezone or convert between timezones.
-- **Weather tools** — Get current weather conditions and short forecasts for locations worldwide.
+- **Reads the room** — Builds each reply from the surrounding channel conversation fetched live from Discord, not just the message that mentioned him, so he follows what's actually being discussed. He can also read further back on request.
+- **Long-term memory** — Remembers durable facts about companions and the server across restarts, backed by Azure Blob Storage. Anything learned in a DM stays private and never surfaces in a public channel. Say `clear`, `reset`, or `forget me` to wipe what he remembers about you.
+- **Herald duties** — Ask him to DM someone or post in a channel on your behalf. Every delivered message names who asked, he refuses to post anywhere you couldn't post yourself, and sends are rate-limited per person.
+- **Scheduled reminders** — "Remind us about game night on Friday at 8pm", delivered into the current channel, or privately to a named person. Pending reminders survive a restart, count against your hourly send budget, and are re-checked against your permissions before delivery.
+- **Web search & page reading** — Search the web (via DuckDuckGo, no API key needed) and fetch the text content of any public URL.
+- **Steam pricing** — Look up a game's current Steam price and discount, using real regional pricing.
+- **Weather & timezones** — Current conditions, short forecasts, and timezone conversion.
 - **Long message handling** — Automatically splits responses that exceed Discord's 2000-character limit.
 
 ## Prerequisites
@@ -27,8 +26,7 @@ Mention the bot or DM it and it will respond with context-aware, multi-turn conv
   - [OpenAI API key](https://platform.openai.com/account/api-keys)
   - [Azure OpenAI](https://learn.microsoft.com/azure/ai-services/openai/) endpoint + key
   - A running [Ollama](https://ollama.com/) instance (no key required)
-- *(Optional)* Steam profile URLs for wishlist lookups (must be public)
-- *(Optional)* An [IsThereAnyDeal API key](https://isthereanydeal.com/) for cross-store game deal lookups
+- *(Optional)* An Azure Storage account connection string for long-term memory and scheduled reminders. Without it the bot runs fine, but those tools report themselves unconfigured.
 
 ## Configuration
 
@@ -42,13 +40,19 @@ The bot reads settings from `appsettings.json` and supports [.NET User Secrets](
     "Name": "Monoco",
     "DiscordToken": "",
     "AiProvider": "azure",
-    "AiModel": "gpt-4o-mini",
+    "AiModel": "gpt-5-mini",
     "AiApiKey": "",
     "AiEndpoint": "",
-    "AiTemperature": 0.7,
+    "AiTemperature": null,
+    "AiReasoningEffort": "low",
     "HealthPort": 8080,
-    "MaxConversationHistory": 50,
-    "IsThereAnyDealApiKey": ""
+    "ChannelHistoryWindow": 15,
+    "MaxChannelHistoryFetch": 100,
+    "StorageConnectionString": "",
+    "StorageContainerName": "monoco",
+    "MaxMemoriesPerSubject": 30,
+    "MaxOutboundMessagesPerHour": 10,
+    "MaxScheduledMessagesPerUser": 10
   }
 }
 ```
@@ -58,13 +62,21 @@ The bot reads settings from `appsettings.json` and supports [.NET User Secrets](
 | `Name` | The bot's display name used in the system prompt. |
 | `DiscordToken` | Your Discord bot token. |
 | `AiProvider` | `"openai"`, `"azure"`, or `"ollama"`. |
-| `AiModel` | The model/deployment name (e.g., `gpt-4o-mini`). |
+| `AiModel` | The model/deployment name (e.g., `gpt-5-mini`). |
 | `AiApiKey` | API key for OpenAI or Azure OpenAI. Not needed for Ollama. |
 | `AiEndpoint` | Required for Azure and Ollama (e.g., `http://localhost:11434/v1`). |
-| `AiTemperature` | Optional model temperature used for chat completions (example: `0.7`). |
+| `AiTemperature` | Model temperature. Must be `null` on reasoning models — see below. |
+| `AiReasoningEffort` | `"minimal"`, `"low"`, `"medium"`, or `"high"` for reasoning models. Leave empty to use `AiTemperature` instead. |
 | `HealthPort` | Port for the `/health` endpoint (default: `8080`). |
-| `MaxConversationHistory` | Max messages retained per channel (default: `50`). |
-| `IsThereAnyDealApiKey` | Optional API key used for cross-store game deal lookups. |
+| `ChannelHistoryWindow` | Recent channel messages included in each prompt (default: `15`). |
+| `MaxChannelHistoryFetch` | Ceiling on the deep-dig history tool (default: `100`). |
+| `StorageConnectionString` | Azure Storage connection string for memory and reminders. Both are disabled without it. |
+| `StorageContainerName` | Blob container name (default: `monoco`). |
+| `MaxMemoriesPerSubject` | Facts kept per subject before the oldest is evicted (default: `30`). |
+| `MaxOutboundMessagesPerHour` | Per-person cap on proactive DMs and channel posts (default: `10`). |
+| `MaxScheduledMessagesPerUser` | Per-person cap on pending reminders (default: `10`). |
+
+> **Temperature and reasoning effort are mutually exclusive.** Reasoning models (`gpt-5-mini`, `o`-series) reject `temperature` with a 400 error. When `AiReasoningEffort` is set the bot sends `reasoning_effort` and omits temperature entirely. On a non-reasoning model like `gpt-4.1-mini`, clear `AiReasoningEffort` and set `AiTemperature` instead.
 
 ### Using User Secrets (recommended for development)
 
@@ -73,7 +85,7 @@ cd MonocoBot
 dotnet user-secrets set "Bot:DiscordToken" "your-discord-token"
 dotnet user-secrets set "Bot:AiApiKey" "your-api-key"
 dotnet user-secrets set "Bot:AiEndpoint" "https://your-azure-openai-endpoint.openai.azure.com/"
-dotnet user-secrets set "Bot:IsThereAnyDealApiKey" "your-itad-api-key"
+dotnet user-secrets set "Bot:StorageConnectionString" "your-storage-connection-string"
 ```
 
 ## Building & Running
@@ -180,7 +192,7 @@ docker run -d --name monocobot \
   -e Bot__DiscordToken=your-token \
   -e Bot__AiApiKey=your-key \
   -e Bot__AiProvider=azure \
-  -e Bot__AiModel=gpt-4o-mini \
+  -e Bot__AiModel=gpt-5-mini \
   -e Bot__AiEndpoint=https://your-azure-openai-endpoint.openai.azure.com/ \
   monocobot
 ```
@@ -202,18 +214,28 @@ Set configuration via environment variables prefixed with `Bot__` (double unders
 MonocoBot/
 ├── Configuration/
 │   └── BotOptions.cs            # Strongly-typed configuration model
+├── Models/                      # Domain records and external API DTOs
+├── Resources/
+│   └── system-prompt.txt        # Monoco's personality prompt
 ├── Services/
-│   └── DiscordBotService.cs     # Hosted service — Discord connection, message handling, AI orchestration
+│   ├── Abstract/                # Interfaces only
+│   └── Concrete/                # Implementations
+│       ├── DiscordBotService.cs           # Hosted service — Discord events, orchestration
+│       ├── ConversationBuilder.cs         # Prompt assembly (stable prefix + live context + history)
+│       ├── DiscordChannelHistoryProvider.cs  # Live conversation context from Discord
+│       ├── BlobMemoryStore.cs             # Long-term memory (ETag optimistic concurrency)
+│       ├── DiscordOutboundMessenger.cs    # Proactive sends + all guardrails
+│       └── ScheduledMessageDispatcher.cs  # Reminder delivery loop
 ├── Tools/
-│   ├── CodeRunnerTools.cs       # Roslyn-based C# code execution
-│   ├── DateTimeTools.cs         # Timezone queries and conversion
-│   ├── PdfTools.cs              # PDF document generation (QuestPDF)
-│   ├── SteamTools.cs            # Steam Web API integration + local profile fallback + game deals
-│   ├── ToolOutput.cs            # Thread-safe file attachment pipeline
-│   ├── WeatherTools.cs          # Current weather and forecast lookup tools
+│   ├── ConversationTools.cs     # Deep-dig channel history
+│   ├── DateTimeTools.cs         # Timezone conversion
+│   ├── DirectoryTools.cs        # Name → user ID lookup
+│   ├── MemoryTools.cs           # Remember / Recall / Forget
+│   ├── MessengerTools.cs        # DM, channel post, scheduled message
+│   ├── SteamTools.cs            # Steam store pricing
+│   ├── WeatherTools.cs          # Current weather and forecasts
 │   └── WebSearchTools.cs        # DuckDuckGo search and web page reader
 ├── appsettings.json             # Default configuration
-├── steam_profiles.json          # Manual game/wishlist data for private profiles
 ├── Program.cs                   # Host builder, DI setup, AI provider selection
 └── MonocoBot.csproj             # Project file (.NET 10)
 ```

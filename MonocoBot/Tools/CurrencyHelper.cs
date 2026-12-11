@@ -1,6 +1,4 @@
 using System.Globalization;
-using Flurl.Http;
-using MonocoBot.Models.Steam;
 
 namespace MonocoBot.Tools;
 
@@ -28,26 +26,4 @@ public static class CurrencyHelper
 
     public static string GetSteamCountryCode(string currency)
         => CurrencyToSteamCc.GetValueOrDefault(currency, "za");
-
-    public static async Task<double?> GetExchangeRateAsync(string fromCurrency, string toCurrency)
-    {
-        if (fromCurrency.Equals(toCurrency, StringComparison.OrdinalIgnoreCase))
-            return 1.0;
-
-        try
-        {
-            var result = await $"https://open.er-api.com/v6/latest/{fromCurrency.ToUpperInvariant()}"
-                .WithHeader("User-Agent", Constants.BotUserAgent)
-                .GetJsonAsync<ExchangeRateResponse>();
-
-            if (result.Rates is not null &&
-                result.Rates.TryGetValue(toCurrency.ToUpperInvariant(), out var rate))
-                return rate;
-            return null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
 }
