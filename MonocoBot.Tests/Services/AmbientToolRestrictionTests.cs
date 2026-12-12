@@ -6,6 +6,8 @@ using MonocoBot.Services;
 using MonocoBot.Tools;
 using NSubstitute;
 
+using MonocoBot.Tests.Support;
+
 namespace MonocoBot.Tests.Services;
 
 /// <summary>
@@ -35,6 +37,7 @@ public class AmbientToolRestrictionTests
                 new DiscordSocketClient(),
                 Substitute.For<IChannelHistoryProvider>(),
                 Substitute.For<IMessageContextAccessor>(),
+                new FixedTimeZone(),
                 Options.Create(new BotOptions())),
             new MemoryTools(
                 Substitute.For<IMemoryStore>(),
@@ -46,7 +49,8 @@ public class AmbientToolRestrictionTests
                 Substitute.For<IMessageContextAccessor>()),
             new MessengerTools(
                 Substitute.For<IOutboundMessenger>(),
-                Substitute.For<IMessageContextAccessor>()));
+                Substitute.For<IMessageContextAccessor>(),
+                new FixedTimeZone()));
 
     private static string[] Names(IReadOnlyList<AITool> tools)
         => [.. tools.Cast<AIFunction>().Select(t => t.Name)];

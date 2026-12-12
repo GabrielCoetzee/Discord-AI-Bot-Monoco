@@ -48,6 +48,7 @@ public class ConversationAttachmentTests
             _store,
             new StubImageLoader(loadedIds),
             _guilds,
+            new FixedTimeZone(),
             NullLogger<ConversationBuilder>.Instance,
             Options.Create(new BotOptions { ChannelHistoryWindow = 15 }));
     }
@@ -120,7 +121,7 @@ public class ConversationAttachmentTests
         var turn = Transcript(messages);
 
         Assert.StartsWith("[Venom at ", turn.Text);
-        Assert.EndsWith("UTC]:", turn.Text);
+        Assert.EndsWith("]:", turn.Text);
         Assert.Contains(turn.Contents, c => c is DataContent);
     }
 

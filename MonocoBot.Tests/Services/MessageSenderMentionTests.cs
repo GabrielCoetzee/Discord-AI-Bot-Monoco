@@ -41,10 +41,65 @@ public class MessageSenderMentionTests
         Assert.False(mentions.AllowedTypes!.Value.HasFlag(AllowedMentionTypes.Roles));
     }
 
+    /// <summary>
+    /// The sender actually puts the reply through the rewriter.
+    /// </summary>
+    /// <remarks>
+    /// Its own tests prove the rewriter works; nothing but this proves it is reached. Dropping the
+    /// call passes every one of them, and that mutant is the bug itself: the model writes "@Duke",
+    /// nobody is notified, and the reply reads as though somebody was.
+    /// </remarks>
+    [Fact]
+    public async Task TheReplyIsRewrittenBeforeItIsSent()
+    {
+        var rewriter = Substitute.For<IMentionRewriter>();
+
+        rewriter.Rewrite("@DukeMonday is a coward").Returns("<@3003> is a coward");
+
+        await new DiscordMessageSender(rewriter).SendResponseAsync(_channel, "@DukeMonday is a coward");
+
+        Assert.Equal("<@3003> is a coward", SentText().Single());
+    }
+
+    /// <remarks>
+    /// Before the split, so a tag long enough to straddle the 2000-character boundary is never cut
+    /// in half — a severed mention notifies nobody and shows the raw id.
+    /// </remarks>
+    [Fact]
+    public async Task TheRewriteHappensBeforeTheMessageIsSplit()
+    {
+        var rewriter = Substitute.For<IMentionRewriter>();
+        var written = new string('x', 1995) + "\n@DukeMonday";
+
+        rewriter.Rewrite(written).Returns(new string('x', 1995) + "\n<@3003>");
+
+        await new DiscordMessageSender(rewriter).SendResponseAsync(_channel, written);
+
+        Assert.Equal("<@3003>", SentText().Last());
+    }
+
+    private IReadOnlyList<string> SentText()
+        => [.. _channel.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(ISocketMessageChannel.SendMessageAsync))
+            .Select(c => (string)c.GetArguments()[0]!)];
+
+    /// <remarks>
+    /// A rewriter that changes nothing: these tests are about which mentions Discord is allowed to
+    /// act on, not about turning dead tags into live ones.
+    /// </remarks>
+    private static DiscordMessageSender Sender()
+    {
+        var rewriter = Substitute.For<IMentionRewriter>();
+
+        rewriter.Rewrite(Arg.Any<string>()).Returns(call => call.Arg<string>());
+
+        return new DiscordMessageSender(rewriter);
+    }
+
     [Fact]
     public async Task AReplySuppressesEveryoneAndRolePings()
     {
-        await new DiscordMessageSender().SendResponseAsync(_channel, "@everyone assemble", replyToId: 42);
+        await Sender().SendResponseAsync(_channel, "@everyone assemble", replyToId: 42);
 
         AssertUsersOnly(Assert.Single(SentMentions()));
     }
@@ -52,7 +107,7 @@ public class MessageSenderMentionTests
     [Fact]
     public async Task AnUnpromptedRemarkSuppressesEveryoneAndRolePings()
     {
-        await new DiscordMessageSender().SendResponseAsync(_channel, "@everyone assemble");
+        await Sender().SendResponseAsync(_channel, "@everyone assemble");
 
         AssertUsersOnly(Assert.Single(SentMentions()));
     }
@@ -60,7 +115,7 @@ public class MessageSenderMentionTests
     [Fact]
     public async Task TheRepliedUserIsStillNotified()
     {
-        await new DiscordMessageSender().SendResponseAsync(_channel, "a fine question", replyToId: 42);
+        await Sender().SendResponseAsync(_channel, "a fine question", replyToId: 42);
 
         Assert.True(Assert.Single(SentMentions()).MentionRepliedUser);
     }
@@ -70,7 +125,7 @@ public class MessageSenderMentionTests
     {
         var longText = string.Join("\n", Enumerable.Repeat(new string('x', 200), 30));
 
-        await new DiscordMessageSender().SendResponseAsync(_channel, longText, replyToId: 42);
+        await Sender().SendResponseAsync(_channel, longText, replyToId: 42);
 
         var mentions = SentMentions();
 
@@ -85,7 +140,7 @@ public class MessageSenderMentionTests
     {
         var longText = string.Join("\n", Enumerable.Repeat(new string('x', 200), 30));
 
-        await new DiscordMessageSender().SendResponseAsync(_channel, longText, replyToId: 42);
+        await Sender().SendResponseAsync(_channel, longText, replyToId: 42);
 
         var references = SentReferences();
 

@@ -48,6 +48,7 @@ public class MemoryVisibilityTests
             _store,
             new StubImageLoader(),
             _guilds,
+            new FixedTimeZone(),
             NullLogger<ConversationBuilder>.Instance,
             Options.Create(new BotOptions { ChannelHistoryWindow = 15 }));
     }

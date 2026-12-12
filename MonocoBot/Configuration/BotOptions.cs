@@ -27,6 +27,15 @@ public class BotOptions
     public int MaxOutboundMessagesPerHour { get; set; } = 10;
     public int MaxScheduledMessagesPerUser { get; set; } = 10;
 
+    /// <summary>
+    /// The zone the bot reads and writes times in, as an IANA id.
+    /// </summary>
+    /// <remarks>
+    /// Discord exposes nobody's timezone, so there is nothing to resolve per person; UTC was the
+    /// previous behaviour and it put every reminder two hours out for the people using it.
+    /// </remarks>
+    public string TimeZone { get; set; } = "Africa/Johannesburg";
+
     public bool AmbientParticipationEnabled { get; set; } = true;
     public int AmbientCooldownMinutes { get; set; } = 10;
     public int AmbientMessagesBeforeSpeaking { get; set; } = 4;
