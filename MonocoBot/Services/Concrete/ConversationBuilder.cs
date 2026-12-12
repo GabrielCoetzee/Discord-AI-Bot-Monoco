@@ -179,7 +179,9 @@ public class ConversationBuilder : IConversationBuilder
         builder.AppendLine();
         builder.AppendLine("## Who is here");
         builder.AppendLine();
-        builder.AppendLine("To ping one of them, write their mention exactly as given. Otherwise use their name alone.");
+        builder.AppendLine(
+            "To ping one of them in what you say here, write their mention exactly as given; otherwise use their name alone. "
+          + "Neither applies to a message you are sent to carry, which is headed with its own summons.");
         builder.AppendLine();
 
         foreach (var (id, displayName) in roster.OrderBy(entry => entry.Value))
