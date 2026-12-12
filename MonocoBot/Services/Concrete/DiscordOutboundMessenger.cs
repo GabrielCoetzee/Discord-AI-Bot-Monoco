@@ -59,7 +59,7 @@ public class DiscordOutboundMessenger : IOutboundMessenger
              + GroupMentionDetector.SuppressionNotice(message);
     }
 
-    public async Task<string> SendChannelMessageAsync(MessageContext context, ulong channelId, string message, CancellationToken cancellationToken = default)
+    public async Task<string> SendChannelMessageAsync(MessageContext context, ulong channelId, string message, ulong? addressUserId = null, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(message))
             return "Refused: there was no message to carry.";
@@ -79,13 +79,16 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         if (!_rateLimiter.TryConsume(context.RequesterId, out var retryAfterMinutes))
             return RateLimitRefusal(context.RequesterDisplayName, retryAfterMinutes);
 
-        await ((IMessageChannel)guildChannel).SendMessageAsync(Attribute(message, context.RequesterDisplayName), allowedMentions: UsersOnly);
+        var (body, addressNotice) = await AddressAsync(guildChannel, addressUserId, message);
+
+        await ((IMessageChannel)guildChannel).SendMessageAsync(Attribute(body, context.RequesterDisplayName), allowedMentions: UsersOnly);
 
         return $"Proclaimed in #{guildChannel.Name}, attributed to {context.RequesterDisplayName}."
+             + addressNotice
              + GroupMentionDetector.SuppressionNotice(message);
     }
 
-    public async Task<string> ScheduleAsync(MessageContext context, string? toUser, string message, DateTimeOffset dueAtUtc, CancellationToken cancellationToken = default)
+    public async Task<string> ScheduleAsync(MessageContext context, string? toUser, string message, DateTimeOffset dueAtUtc, ulong? addressUserId = null, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(message))
             return "Refused: there was no message to schedule.";
@@ -107,12 +110,16 @@ public class DiscordOutboundMessenger : IOutboundMessenger
             target,
             targetId,
             message.Trim(),
-            dueAtUtc);
+            dueAtUtc,
+            addressUserId);
+
+        var addressNotice = await DescribeAddressAsync(target, targetId, addressUserId);
 
         try
         {
             if (await _scheduledMessages.TryAddAsync(scheduled, _options.MaxScheduledMessagesPerUser, cancellationToken))
                 return $"Sworn to deliver it at {dueAtUtc:yyyy-MM-dd HH:mm} UTC, attributed to {context.RequesterDisplayName}."
+                     + addressNotice
                      + GroupMentionDetector.SuppressionNotice(message);
         }
         catch
@@ -130,10 +137,10 @@ public class DiscordOutboundMessenger : IOutboundMessenger
 
     public async Task DeliverAsync(ScheduledMessage scheduled, CancellationToken cancellationToken = default)
     {
-        var body = Attribute(scheduled.Message, scheduled.RequesterDisplayName);
-
         if (scheduled.Target == ScheduledTarget.User)
         {
+            var body = Attribute(scheduled.Message, scheduled.RequesterDisplayName);
+
             // Re-checked at delivery: authorisation was established when the errand was accepted,
             // which may have been up to a year earlier.
             var (user, refusal) = await ResolveAndValidateUserAsync(
@@ -154,15 +161,24 @@ public class DiscordOutboundMessenger : IOutboundMessenger
 
         // IGuildChannel, not SocketGuildChannel: a channel resolved over REST is a RestTextChannel,
         // which would skip this check entirely and post with stale authorisation.
-        if (channel is IGuildChannel guildChannel)
+        if (channel is not IGuildChannel guildChannel)
         {
-            var refusal = await ValidateGuildChannelAsync(scheduled.RequesterId, scheduled.RequesterDisplayName, guildChannel);
+            await channel.SendMessageAsync(Attribute(scheduled.Message, scheduled.RequesterDisplayName), allowedMentions: UsersOnly);
 
-            if (refusal is not null)
-                throw new InvalidOperationException($"Errand discarded: {refusal}");
+            return;
         }
 
-        await channel.SendMessageAsync(body, allowedMentions: UsersOnly);
+        var channelRefusal = await ValidateGuildChannelAsync(scheduled.RequesterId, scheduled.RequesterDisplayName, guildChannel);
+
+        if (channelRefusal is not null)
+            throw new InvalidOperationException($"Errand discarded: {channelRefusal}");
+
+        // The addressee is re-resolved rather than trusted: they may have left in the meantime,
+        // and a mention for someone who is gone notifies no one. Unlike the requester check
+        // above this does not discard the errand — the words were still asked for.
+        var (addressed, _) = await AddressAsync(guildChannel, scheduled.AddressUserId, scheduled.Message);
+
+        await channel.SendMessageAsync(Attribute(addressed, scheduled.RequesterDisplayName), allowedMentions: UsersOnly);
     }
 
     private async Task<(IUser? Target, string? Refusal)> ResolveAndValidateUserAsync(
@@ -237,6 +253,106 @@ public class DiscordOutboundMessenger : IOutboundMessenger
 
     private static string RateLimitRefusal(string requesterDisplayName, int retryAfterMinutes)
         => $"Refused: {requesterDisplayName} has sent too many errands this hour. Try again in {retryAfterMinutes} minute(s).";
+
+    /// <summary>
+    /// Puts the named person's mention at the head of the message, and says what that achieved.
+    /// </summary>
+    /// <remarks>
+    /// Discord drops a mention that reaches nobody without reporting it: the post lands and no
+    /// one is notified. Saying so is the whole point — asked to tell a named person something,
+    /// the bot posted into the channel, pinged no one, and then reported the errand delivered.
+    /// That is the failure <see cref="GroupMentionDetector.SuppressionNotice"/> exists to prevent
+    /// in the other direction, and it needs the same treatment here.
+    /// <para>
+    /// Membership is not enough: a member who cannot view the channel is mentioned, is not
+    /// notified, and would otherwise be reported as summoned — the same lie, narrowed from "not
+    /// in the server" to "cannot see the room". The permissions are already to hand.
+    /// </para>
+    /// <para>
+    /// The no-one-addressed case is reported too, rather than left silent. A result that merely
+    /// says "Proclaimed in #general" reads as success for an errand aimed at a person, which is
+    /// exactly how the bot came to claim a greeting had reached someone who never saw it.
+    /// </para>
+    /// <para>
+    /// **Never throws.** This only enriches a message that was already authorised and paid for.
+    /// On the send paths a throw would spend the requester's hourly permit with nothing sent; on
+    /// the delivery path the errand has already been claimed and deleted, so a throw would
+    /// destroy a reminder over a failed lookup. A lookup that fails still sends the mention —
+    /// it may well work — and simply declines to promise that it landed.
+    /// </para>
+    /// <para>
+    /// The wording is tense-neutral so the scheduling path can report the same findings about an
+    /// errand that has not been delivered yet, rather than reimplementing them and drifting.
+    /// </para>
+    /// </remarks>
+    private static async Task<(string Body, string Notice)> AddressAsync(IGuildChannel channel, ulong? addressUserId, string message)
+    {
+        // Zero is not a user: a model asked for an optional integer supplies it for "none", and
+        // taking it at face value writes a literal <@0> into the message.
+        if (addressUserId is null or 0)
+            return (message, " No one was addressed directly, so this reached the room rather than a person.");
+
+        var addressed = $"<@{addressUserId.Value}> {message}";
+
+        IGuildUser? target;
+
+        try
+        {
+            target = await channel.Guild.GetUserAsync(addressUserId.Value);
+        }
+        catch
+        {
+            return (addressed, " I could not confirm they are there, so I cannot promise they were summoned.");
+        }
+
+        if (target is null)
+            return (message, $" They are not in {channel.Guild.Name}, so no one is summoned by this.");
+
+        if (!target.GetPermissions(channel).ViewChannel)
+            return (message, $" {target.DisplayName} cannot see #{channel.Name}, so no one is summoned by this.");
+
+        return (addressed, $" Addressed to {target.DisplayName}, who is summoned by it.");
+    }
+
+    /// <summary>
+    /// The same findings, for an errand that will be delivered later.
+    /// </summary>
+    /// <remarks>
+    /// Resolved when the errand is accepted rather than only at delivery, so the model learns at
+    /// once that it named someone unreachable. Delivery re-resolves regardless, since membership
+    /// can change in the hours or months before the hour comes.
+    /// <para>
+    /// Never throws, for the reason <see cref="AddressAsync"/> does not: it runs after the hourly
+    /// permit has been consumed and outside the retry that guards the store, so a failed channel
+    /// lookup would cost a slot and schedule nothing.
+    /// </para>
+    /// </remarks>
+    private async Task<string> DescribeAddressAsync(ScheduledTarget target, ulong targetId, ulong? addressUserId)
+    {
+        if (addressUserId is null or 0)
+            return "";
+
+        if (target == ScheduledTarget.User)
+            return " A private errand already has its recipient, so naming someone to address changed nothing.";
+
+        IMessageChannel? channel;
+
+        try
+        {
+            channel = await _gateway.GetMessageChannelAsync(targetId);
+        }
+        catch
+        {
+            return " I could not confirm whether they can be summoned there.";
+        }
+
+        if (channel is not IGuildChannel guildChannel)
+            return " There is no server here to summon anyone from, so no one will be addressed.";
+
+        var (_, notice) = await AddressAsync(guildChannel, addressUserId, "");
+
+        return notice;
+    }
 
     private static string Attribute(string message, string requesterDisplayName)
     {

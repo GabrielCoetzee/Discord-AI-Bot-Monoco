@@ -22,10 +22,51 @@ public class MessengerToolsTests
                 Arg.Any<string?>(),
                 Arg.Any<string>(),
                 Arg.Do<DateTimeOffset>(d => _captured = d),
+                Arg.Any<ulong?>(),
                 Arg.Any<CancellationToken>())
             .Returns("scheduled");
 
         _tools = new MessengerTools(_messenger, _contextAccessor);
+    }
+
+    /// <summary>
+    /// The facade must actually hand the addressee on, not merely accept one.
+    /// </summary>
+    /// <remarks>
+    /// Everything about addressing is enforced in <c>DiscordOutboundMessenger</c> and tested
+    /// there, which leaves the wire from the model to the messenger untested: replacing both
+    /// forwarded arguments with <c>null</c> passed the entire suite, and that mutant is the
+    /// original bug exactly — the model names someone, nobody is pinged, and the errand reports
+    /// itself delivered. Same shape as the ambient tool split, where asserting on the registry
+    /// alone left the restriction unenforced.
+    /// </remarks>
+    [Fact]
+    public async Task SendChannelMessage_PassesTheAddresseeToTheMessenger()
+    {
+        await _tools.SendChannelMessage(500, "hello", 3003);
+
+        await _messenger.Received().SendChannelMessageAsync(
+            Arg.Any<MessageContext>(),
+            500,
+            "hello",
+            Arg.Is<ulong?>(id => id == 3003),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ScheduleMessage_PassesTheAddresseeToTheMessenger()
+    {
+        var when = DateTimeOffset.UtcNow.AddDays(1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+
+        await _tools.ScheduleMessage(when, "the hour has come", toUser: null, addressUserId: 3003);
+
+        await _messenger.Received().ScheduleAsync(
+            Arg.Any<MessageContext>(),
+            Arg.Any<string?>(),
+            "the hour has come",
+            Arg.Any<DateTimeOffset>(),
+            Arg.Is<ulong?>(id => id == 3003),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -77,7 +118,7 @@ public class MessengerToolsTests
 
         Assert.Contains("already passed", result);
         await _messenger.DidNotReceive().ScheduleAsync(
-            Arg.Any<MessageContext>(), Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
+            Arg.Any<MessageContext>(), Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<ulong?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
