@@ -18,15 +18,32 @@ public class BotAddressDetectorTests
 
     private readonly BotAddressDetector _detector = Detector();
 
-    private static IMessage Message(string content, bool isDm = false, params ulong[] mentionedIds)
+    private static IUserMessage Message(string content, bool isDm = false, params ulong[] mentionedIds)
     {
-        var message = Substitute.For<IMessage>();
+        var message = Substitute.For<IUserMessage>();
 
         message.Content.Returns(content);
         message.MentionedUserIds.Returns(mentionedIds);
         message.Channel.Returns(isDm
             ? Substitute.For<IDMChannel>()
             : Substitute.For<IMessageChannel>());
+
+        return message;
+    }
+
+    private static IUserMessage ReplyTo(ulong repliedAuthorId, string content = "look at this")
+    {
+        var author = Substitute.For<IUser>();
+
+        author.Id.Returns(repliedAuthorId);
+
+        var replied = Substitute.For<IUserMessage>();
+
+        replied.Author.Returns(author);
+
+        var message = Message(content);
+
+        message.ReferencedMessage.Returns(replied);
 
         return message;
     }
@@ -41,6 +58,39 @@ public class BotAddressDetectorTests
     public void DirectMessage_IsAddressedEvenWithoutTheName()
     {
         Assert.True(_detector.IsAddressed(Message("what's the weather", isDm: true), SelfId));
+    }
+
+    /// <summary>
+    /// The ping toggle on a reply chooses whether a notification is sent, not who is being spoken
+    /// to. With it off the bot is absent from MentionedUserIds, and a direct reply used to fall
+    /// through to the ambient gate, where the message threshold usually swallowed it.
+    /// </summary>
+    [Fact]
+    public void ReplyToTheBot_IsAddressedWithoutAMentionOrTheName()
+    {
+        Assert.True(_detector.IsAddressed(ReplyTo(SelfId), SelfId));
+    }
+
+    [Fact]
+    public void ReplyToSomeoneElse_IsNotAddressed()
+    {
+        Assert.False(_detector.IsAddressed(ReplyTo(repliedAuthorId: 99), SelfId));
+    }
+
+    /// <summary>
+    /// A reply still carries its own text, so naming the bot inside one reaches it however the
+    /// reply itself was aimed.
+    /// </summary>
+    [Fact]
+    public void ReplyToSomeoneElse_StillReachesTheBotWhenItNamesHim()
+    {
+        Assert.True(_detector.IsAddressed(ReplyTo(repliedAuthorId: 99, content: "Monoco, settle this"), SelfId));
+    }
+
+    [Fact]
+    public void MessageThatIsNotAReply_IsJudgedOnItsTextAlone()
+    {
+        Assert.False(_detector.IsAddressed(Message("nothing to do with anyone"), SelfId));
     }
 
     [Theory]

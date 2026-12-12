@@ -6,6 +6,7 @@ using MonocoBot.Configuration;
 using MonocoBot.Models;
 using MonocoBot.Models.Memory;
 using MonocoBot.Services;
+using MonocoBot.Tests.Support;
 using NSubstitute;
 
 namespace MonocoBot.Tests.Services;
@@ -44,6 +45,7 @@ public class MemoryVisibilityTests
             prompt,
             _history,
             _store,
+            new StubImageLoader(),
             NullLogger<ConversationBuilder>.Instance,
             Options.Create(new BotOptions { ChannelHistoryWindow = 15 }));
     }

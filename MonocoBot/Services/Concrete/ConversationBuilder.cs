@@ -14,6 +14,7 @@ public class ConversationBuilder : IConversationBuilder
     private readonly ISystemPromptProvider _systemPromptProvider;
     private readonly IChannelHistoryProvider _historyProvider;
     private readonly IMemoryStore _memoryStore;
+    private readonly IAttachmentImageLoader _imageLoader;
     private readonly ILogger<ConversationBuilder> _logger;
     private readonly BotOptions _options;
 
@@ -21,12 +22,14 @@ public class ConversationBuilder : IConversationBuilder
         ISystemPromptProvider systemPromptProvider,
         IChannelHistoryProvider historyProvider,
         IMemoryStore memoryStore,
+        IAttachmentImageLoader imageLoader,
         ILogger<ConversationBuilder> logger,
         IOptions<BotOptions> options)
     {
         _systemPromptProvider = systemPromptProvider;
         _historyProvider = historyProvider;
         _memoryStore = memoryStore;
+        _imageLoader = imageLoader;
         _logger = logger;
         _options = options.Value;
     }
@@ -72,20 +75,48 @@ public class ConversationBuilder : IConversationBuilder
             new(ChatRole.System, await BuildLiveContextAsync(context, turns, unprompted, cancellationToken))
         };
 
+        var images = await _imageLoader.LoadAsync(turns, cancellationToken);
+
         foreach (var turn in turns)
-            messages.Add(ToChatMessage(turn));
+            messages.Add(ToChatMessage(turn, images));
 
         return messages;
     }
 
-    private static ChatMessage ToChatMessage(ChannelMessage message)
+    /// <remarks>
+    /// An image the loader fetched rides along as content the model can look at; one it could not
+    /// is named in the text as something unseen. Saying nothing for the second case is what
+    /// produced the original complaint in reverse — the model was handed a filename, took it for
+    /// a picture it ought to be able to describe, and had to admit it could not.
+    /// </remarks>
+    private static ChatMessage ToChatMessage(ChannelMessage message, IReadOnlyDictionary<ulong, LoadedImage> images)
     {
+        // The assistant role carries text only, and the bot posts no files of its own.
         if (message.IsSelf)
             return new ChatMessage(ChatRole.Assistant, message.Content);
 
         var stamp = message.TimestampUtc.ToString("yyyy-MM-dd HH:mm 'UTC'");
+        var seen = message.Attachments.Where(a => images.ContainsKey(a.Id)).ToList();
+        var unseen = message.Attachments.Where(a => !images.ContainsKey(a.Id)).ToList();
 
-        return new ChatMessage(ChatRole.User, $"[{message.AuthorDisplayName} at {stamp}]: {message.Content}");
+        var text = $"[{message.AuthorDisplayName} at {stamp}]: {message.Content}{DescribeUnseen(unseen)}".TrimEnd();
+
+        if (seen.Count == 0)
+            return new ChatMessage(ChatRole.User, text);
+
+        List<AIContent> contents = [new TextContent(text)];
+
+        contents.AddRange(seen.Select(a => new DataContent(images[a.Id].Bytes, images[a.Id].MediaType)));
+
+        return new ChatMessage(ChatRole.User, contents);
+    }
+
+    private static string DescribeUnseen(IReadOnlyList<ChannelAttachment> unseen)
+    {
+        if (unseen.Count == 0)
+            return "";
+
+        return $" [attached, which you cannot see: {string.Join(", ", unseen.Select(a => a.Filename))}]";
     }
 
     private async Task<string> BuildLiveContextAsync(

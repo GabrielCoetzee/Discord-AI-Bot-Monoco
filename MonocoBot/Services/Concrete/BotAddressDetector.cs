@@ -7,8 +7,8 @@ using MonocoBot.Configuration;
 namespace MonocoBot.Services;
 
 /// <summary>
-/// Decides whether a message was aimed at the bot: an @mention, a direct message, or its name
-/// spoken plainly.
+/// Decides whether a message was aimed at the bot: an @mention, a direct message, a reply to
+/// something it said, or its name spoken plainly.
 /// </summary>
 public class BotAddressDetector : IBotAddressDetector
 {
@@ -70,10 +70,23 @@ public class BotAddressDetector : IBotAddressDetector
         _name = pattern;
     }
 
-    public bool IsAddressed(IMessage message, ulong selfUserId)
+    public bool IsAddressed(IUserMessage message, ulong selfUserId)
         => message.Channel is IDMChannel
         || message.MentionedUserIds.Contains(selfUserId)
+        || IsReplyToSelf(message, selfUserId)
         || NameIsSpoken(message.Content);
+
+    /// <summary>
+    /// A reply to something the bot said is someone talking to it, ping or no ping.
+    /// </summary>
+    /// <remarks>
+    /// Discord only adds the replied-to author to <c>MentionedUserIds</c> when the sender left
+    /// the ping toggle alone, but that toggle chooses whether to send a notification, not who is
+    /// being spoken to. Without this, turning it off dropped a direct reply into the ambient
+    /// gate, where the message threshold usually swallowed it.
+    /// </remarks>
+    private static bool IsReplyToSelf(IUserMessage message, ulong selfUserId)
+        => message.ReferencedMessage?.Author.Id == selfUserId;
 
     private bool NameIsSpoken(string? content)
     {

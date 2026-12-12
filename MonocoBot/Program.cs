@@ -44,6 +44,7 @@ builder.Services.AddSingleton<IAmbientParticipationGate, AmbientParticipationGat
 builder.Services.AddSingleton<IMessageContextAccessor, MessageContextAccessor>();
 builder.Services.AddSingleton<IMessageSender, DiscordMessageSender>();
 builder.Services.AddSingleton<IChannelHistoryProvider, DiscordChannelHistoryProvider>();
+builder.Services.AddSingleton<IAttachmentImageLoader, AttachmentImageLoader>();
 builder.Services.AddSingleton<IConversationBuilder, ConversationBuilder>();
 builder.Services.AddSingleton<IGuildDirectory, DiscordGuildDirectory>();
 builder.Services.AddSingleton<IUserResolver, DiscordUserResolver>();

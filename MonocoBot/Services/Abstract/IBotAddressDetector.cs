@@ -4,5 +4,5 @@ namespace MonocoBot.Services;
 
 public interface IBotAddressDetector
 {
-    bool IsAddressed(IMessage message, ulong selfUserId);
+    bool IsAddressed(IUserMessage message, ulong selfUserId);
 }
