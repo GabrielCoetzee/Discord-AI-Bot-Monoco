@@ -1,4 +1,6 @@
+using Discord;
 using MonocoBot.Services;
+using NSubstitute;
 
 namespace MonocoBot.Tests.Services;
 
@@ -63,5 +65,44 @@ public class MessageContentProcessorTests
     {
         var result = _processor.ResolveUserMentions("hey <@999>", []);
         Assert.Equal("hey <@999>", result);
+    }
+
+    /// <summary>
+    /// In a direct message the author is never a guild user, so the fallback decides what the
+    /// model is told. Dropping straight to the username is what made the same person read as
+    /// "Venom" everywhere Discord renders them and "venom2409" inside the bot's own sentence.
+    /// </summary>
+    [Fact]
+    public void GetAuthorDisplayName_OutsideAGuild_PrefersTheGlobalDisplayName()
+    {
+        var author = Substitute.For<IUser>();
+
+        author.GlobalName.Returns("Venom");
+        author.Username.Returns("venom2409");
+
+        Assert.Equal("Venom", _processor.GetAuthorDisplayName(author));
+    }
+
+    [Fact]
+    public void GetAuthorDisplayName_WithNoGlobalName_FallsBackToTheUsername()
+    {
+        var author = Substitute.For<IUser>();
+
+        author.GlobalName.Returns((string?)null);
+        author.Username.Returns("venom2409");
+
+        Assert.Equal("venom2409", _processor.GetAuthorDisplayName(author));
+    }
+
+    [Fact]
+    public void GetAuthorDisplayName_InAGuild_PrefersTheServerNickname()
+    {
+        var author = Substitute.For<IGuildUser>();
+
+        author.DisplayName.Returns("Venom the Bold");
+        author.GlobalName.Returns("Venom");
+        author.Username.Returns("venom2409");
+
+        Assert.Equal("Venom the Bold", _processor.GetAuthorDisplayName(author));
     }
 }

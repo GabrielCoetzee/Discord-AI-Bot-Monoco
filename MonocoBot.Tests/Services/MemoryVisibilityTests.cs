@@ -25,6 +25,7 @@ public class MemoryVisibilityTests
 
     private readonly IMemoryStore _store = Substitute.For<IMemoryStore>();
     private readonly IChannelHistoryProvider _history = Substitute.For<IChannelHistoryProvider>();
+    private readonly IGuildDirectory _guilds = Substitute.For<IGuildDirectory>();
 
     private ConversationBuilder Create()
     {
@@ -46,6 +47,7 @@ public class MemoryVisibilityTests
             _history,
             _store,
             new StubImageLoader(),
+            _guilds,
             NullLogger<ConversationBuilder>.Instance,
             Options.Create(new BotOptions { ChannelHistoryWindow = 15 }));
     }

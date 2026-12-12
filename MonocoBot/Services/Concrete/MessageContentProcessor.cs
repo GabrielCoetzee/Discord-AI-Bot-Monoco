@@ -1,5 +1,4 @@
 using Discord;
-using Discord.WebSocket;
 
 namespace MonocoBot.Services;
 
@@ -33,10 +32,23 @@ public class MessageContentProcessor : IMessageContentProcessor
         return content;
     }
 
+    /// <summary>
+    /// The name a person is shown under, resolved nickname first and raw username last.
+    /// </summary>
+    /// <remarks>
+    /// The global display name is the rung that matters outside a guild. In a direct message the
+    /// author is never a guild user, so dropping straight to the username is what made the same
+    /// person read as "Venom" everywhere Discord renders them and "venom2409" inside Monoco's own
+    /// sentence. Tested against <c>IGuildUser</c> rather than the socket type so it can be
+    /// substituted, and so a user resolved over REST is treated the same way.
+    /// </remarks>
     public string GetAuthorDisplayName(IUser author)
     {
-        if (author is SocketGuildUser guildUser && !string.IsNullOrWhiteSpace(guildUser.DisplayName))
+        if (author is IGuildUser guildUser && !string.IsNullOrWhiteSpace(guildUser.DisplayName))
             return guildUser.DisplayName;
+
+        if (!string.IsNullOrWhiteSpace(author.GlobalName))
+            return author.GlobalName;
 
         return author.Username;
     }
