@@ -40,11 +40,13 @@ public class DiscordChannelHistoryProvider : IChannelHistoryProvider
         var selfId = _discord.CurrentUser.Id;
         var content = _contentProcessor.StripBotMention(message.Content, selfId);
 
-        var mentionedOthers = message.MentionedUserIds
+        var mentioned = message.MentionedUserIds
             .Where(id => id != selfId)
-            .Select(id => (id, ResolveDisplayName(id)));
+            .Distinct()
+            .Select(id => new ChannelParticipant(id, ResolveDisplayName(message, id)))
+            .ToList();
 
-        content = _contentProcessor.ResolveUserMentions(content, mentionedOthers);
+        content = _contentProcessor.ResolveUserMentions(content, mentioned.Select(p => (p.Id, p.DisplayName)));
 
         if (message.Attachments.Count > 0)
             content = $"{content} [attached: {string.Join(", ", message.Attachments.Select(a => a.Filename))}]".Trim();
@@ -55,11 +57,29 @@ public class DiscordChannelHistoryProvider : IChannelHistoryProvider
             _contentProcessor.GetAuthorDisplayName(message.Author),
             message.Author.Id == selfId,
             content,
-            message.Timestamp.ToUniversalTime());
+            message.Timestamp.ToUniversalTime(),
+            mentioned);
     }
 
-    private string ResolveDisplayName(ulong userId)
+    /// <summary>
+    /// Resolves through the guild first so a server nickname wins over the global username.
+    /// </summary>
+    /// <remarks>
+    /// <c>DiscordSocketClient.GetUser</c> returns a <c>SocketGlobalUser</c>, never a
+    /// <c>SocketGuildUser</c>, so resolving only that way reports the raw username. That is what
+    /// made the same person read as "Venom" in the author prefix and "venom2409" inside the text
+    /// of the same message.
+    /// </remarks>
+    private string ResolveDisplayName(IMessage message, ulong userId)
     {
+        var guild = (message.Channel as SocketGuildChannel)?.Guild
+                 ?? (message.Author as SocketGuildUser)?.Guild;
+
+        var guildUser = guild?.GetUser(userId);
+
+        if (guildUser is not null)
+            return _contentProcessor.GetAuthorDisplayName(guildUser);
+
         var user = _discord.GetUser(userId);
 
         return user is null ? userId.ToString() : _contentProcessor.GetAuthorDisplayName(user);

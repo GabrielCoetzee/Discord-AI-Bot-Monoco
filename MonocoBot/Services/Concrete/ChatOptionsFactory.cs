@@ -16,11 +16,15 @@ public class ChatOptionsFactory : IChatOptionsFactory
         _options = options.Value;
     }
 
-    public ChatOptions Create()
+    public ChatOptions Create() => Build(_toolRegistry.GetTools());
+
+    public ChatOptions CreateAmbient() => Build(_toolRegistry.GetAmbientTools());
+
+    private ChatOptions Build(IReadOnlyList<AITool> tools)
     {
         var chatOptions = new ChatOptions
         {
-            Tools = [.. _toolRegistry.GetTools()],
+            Tools = [.. tools],
             Temperature = _options.AiTemperature
         };
 

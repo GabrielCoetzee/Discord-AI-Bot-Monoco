@@ -32,7 +32,7 @@ public class MessageContentProcessorTests
     {
         var mentions = new[] { (Id: 999UL, DisplayName: "Alice") };
         var result = _processor.ResolveUserMentions("hey <@999> what's up", mentions);
-        Assert.Equal("hey @Alice (Discord mention: <@999>) what's up", result);
+        Assert.Equal("hey @Alice what's up", result);
     }
 
     [Fact]
@@ -40,7 +40,22 @@ public class MessageContentProcessorTests
     {
         var mentions = new[] { (Id: 999UL, DisplayName: "Alice") };
         var result = _processor.ResolveUserMentions("hey <@!999>", mentions);
-        Assert.Equal("hey @Alice (Discord mention: <@999>)", result);
+        Assert.Equal("hey @Alice", result);
+    }
+
+    /// <summary>
+    /// The bot's own replies are replayed to it as assistant turns, so anything this method adds
+    /// is shown to the model in its own voice and comes back imitated. An annotation of the form
+    /// "@Alice (Discord mention: &lt;@999&gt;)" did exactly that and appeared verbatim in answers.
+    /// </summary>
+    [Fact]
+    public void ResolveUserMentions_LeavesNoMentionSyntaxForTheModelToCopy()
+    {
+        var mentions = new[] { (Id: 999UL, DisplayName: "Alice") };
+        var result = _processor.ResolveUserMentions("hey <@999> and <@!999>", mentions);
+
+        Assert.DoesNotContain("<@", result);
+        Assert.DoesNotContain("Discord mention", result);
     }
 
     [Fact]

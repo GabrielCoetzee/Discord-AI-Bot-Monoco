@@ -6,6 +6,7 @@ namespace MonocoBot.Services;
 public class AiToolRegistry : IAiToolRegistry
 {
     private readonly IReadOnlyList<AITool> _tools;
+    private readonly IReadOnlyList<AITool> _ambientTools;
 
     public AiToolRegistry(
         WebSearchTools webSearchTools,
@@ -17,6 +18,18 @@ public class AiToolRegistry : IAiToolRegistry
         DirectoryTools directoryTools,
         MessengerTools messengerTools)
     {
+        // Withheld when nobody asked. Every one of these acts in a person's name: the outbound
+        // guardrails attribute a send to whoever happens to have spoken last and spend their
+        // hourly budget, and Forget destroys memories. On an unprompted turn that person asked
+        // for nothing, so none of it may be reached without them.
+        var requiresBeingAsked = new AITool[]
+        {
+            AIFunctionFactory.Create(messengerTools.SendDirectMessage),
+            AIFunctionFactory.Create(messengerTools.SendChannelMessage),
+            AIFunctionFactory.Create(messengerTools.ScheduleMessage),
+            AIFunctionFactory.Create(memoryTools.Forget)
+        };
+
         _tools =
         [
             AIFunctionFactory.Create(webSearchTools.SearchWeb),
@@ -28,13 +41,16 @@ public class AiToolRegistry : IAiToolRegistry
             AIFunctionFactory.Create(conversationTools.ReadChannelHistory),
             AIFunctionFactory.Create(memoryTools.Remember),
             AIFunctionFactory.Create(memoryTools.Recall),
-            AIFunctionFactory.Create(memoryTools.Forget),
             AIFunctionFactory.Create(directoryTools.FindUser),
-            AIFunctionFactory.Create(messengerTools.SendDirectMessage),
-            AIFunctionFactory.Create(messengerTools.SendChannelMessage),
-            AIFunctionFactory.Create(messengerTools.ScheduleMessage),
+            .. requiresBeingAsked
         ];
+
+        // Reference equality against the very instances appended above, so a renamed tool cannot
+        // quietly slip back into the ambient set the way a name match would allow.
+        _ambientTools = [.. _tools.Except(requiresBeingAsked)];
     }
 
     public IReadOnlyList<AITool> GetTools() => _tools;
+
+    public IReadOnlyList<AITool> GetAmbientTools() => _ambientTools;
 }
