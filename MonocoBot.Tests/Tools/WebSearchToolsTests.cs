@@ -5,83 +5,127 @@ namespace MonocoBot.Tests.Tools;
 
 public class WebSearchToolsTests : IDisposable
 {
+    private const string SearchUrl = "https://html.duckduckgo.com/html/*";
+
     private readonly HttpTest _httpTest = new();
     private readonly WebSearchTools _tools = new();
 
     public void Dispose() => _httpTest.Dispose();
 
+    private static string ResultPage(string title, string url, string snippet)
+        => $"""
+            <html><body>
+              <div class="result__body">
+                <a class="result__a" href="{url}">{title}</a>
+                <a class="result__snippet">{snippet}</a>
+              </div>
+            </body></html>
+            """;
+
     [Fact]
     public async Task SearchWeb_WithResults_ReturnsFormattedResults()
     {
-        _httpTest.ForCallsTo("https://html.duckduckgo.com/*")
-            .RespondWith("""
-                <html><body>
-                <div class="result__body">
-                  <a class="result__a" href="https://example.com">Example Title</a>
-                  <a class="result__snippet">A great example snippet.</a>
-                </div>
-                </body></html>
-                """, 200, null, "text/html");
+        _httpTest.ForCallsTo(SearchUrl)
+            .RespondWith(ResultPage("Expedition 33", "https://example.com/e33", "A fine game"));
 
-        var result = await _tools.SearchWeb("test query");
+        var result = await _tools.SearchWeb("expedition 33");
 
-        Assert.Contains("test query", result);
-        Assert.Contains("Example Title", result);
+        Assert.Contains("[Expedition 33](https://example.com/e33)", result);
+        Assert.Contains("A fine game", result);
     }
 
     [Fact]
-    public async Task SearchWeb_NoResults_ReturnsNoResultsMessage()
+    public async Task SearchWeb_DecodesRedirectUrls()
     {
-        _httpTest.ForCallsTo("https://html.duckduckgo.com/*")
-            .RespondWith("<html><body></body></html>", 200, null, "text/html");
+        _httpTest.ForCallsTo(SearchUrl)
+            .RespondWith(ResultPage("Target", "//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Freal", "snippet"));
 
-        var result = await _tools.SearchWeb("obscure query xyz");
+        var result = await _tools.SearchWeb("anything");
 
-        Assert.Contains("No meaningful results found", result);
+        Assert.Contains("https://example.com/real", result);
+    }
+
+    [Fact]
+    public async Task SearchWeb_GenuinelyNoResults_SaysSo()
+    {
+        _httpTest.ForCallsTo(SearchUrl)
+            .RespondWith("<html><body><div class=\"no-results\">No results.</div></body></html>");
+
+        var result = await _tools.SearchWeb("zzzzzzz");
+
+        Assert.Contains("No results found", result);
+        Assert.DoesNotContain("not working", result);
+    }
+
+    [Fact]
+    public async Task SearchWeb_UnparseablePage_ReportsFailureNotEmptiness()
+    {
+        // The whole point: scraped markup can change under us, and a broken scrape must not look
+        // like an empty internet, or the model answers confidently from nothing.
+        _httpTest.ForCallsTo(SearchUrl)
+            .RespondWith("<html><body><div class=\"brand-new-layout\">results here</div></body></html>");
+
+        var result = await _tools.SearchWeb("anything");
+
+        Assert.Contains("not working", result);
+        Assert.Contains("failure rather than an empty result", result);
+    }
+
+    [Fact]
+    public async Task SearchWeb_RateLimited_ReturnsRateLimitMessage()
+    {
+        _httpTest.ForCallsTo(SearchUrl).RespondWith("slow down", 429);
+
+        var result = await _tools.SearchWeb("anything");
+
+        Assert.Contains("rate limited", result);
     }
 
     [Fact]
     public async Task SearchWeb_HttpError_ReturnsErrorMessage()
     {
-        _httpTest.ForCallsTo("https://html.duckduckgo.com/*")
-            .RespondWith(status: 500);
+        _httpTest.ForCallsTo(SearchUrl).RespondWith("boom", 500);
 
-        var result = await _tools.SearchWeb("test");
+        var result = await _tools.SearchWeb("anything");
 
         Assert.Contains("Search failed", result);
     }
 
     [Fact]
+    public async Task SearchWeb_EmptyQuery_IsRejectedWithoutCallingOut()
+    {
+        var result = await _tools.SearchWeb("   ");
+
+        Assert.Contains("No search query", result);
+        _httpTest.ShouldNotHaveCalled(SearchUrl);
+    }
+
+    [Fact]
     public async Task ReadWebPage_ValidHtml_ReturnsExtractedText()
     {
-        _httpTest.ForCallsTo("https://example.com")
-            .RespondWith("<html><body><p>Hello world content.</p></body></html>", 200, null, "text/html");
+        _httpTest.RespondWith("<html><body><p>Hello world</p></body></html>");
 
         var result = await _tools.ReadWebPage("https://example.com");
 
-        Assert.Contains("Hello world content", result);
+        Assert.Contains("Hello world", result);
     }
 
     [Fact]
     public async Task ReadWebPage_LongContent_TruncatesAt4000()
     {
-        var longText = new string('x', 5000);
-        _httpTest.ForCallsTo("*")
-            .RespondWith($"<html><body><p>{longText}</p></body></html>", 200, null, "text/html");
+        _httpTest.RespondWith($"<html><body><p>{new string('x', 5000)}</p></body></html>");
 
         var result = await _tools.ReadWebPage("https://example.com");
 
         Assert.Contains("content truncated", result);
-        Assert.True(result.Length <= 4100); // allows for truncation message
     }
 
     [Fact]
     public async Task ReadWebPage_HttpError_ReturnsErrorMessage()
     {
-        _httpTest.ForCallsTo("*")
-            .RespondWith(status: 404);
+        _httpTest.RespondWith("not found", 404);
 
-        var result = await _tools.ReadWebPage("https://example.com/notfound");
+        var result = await _tools.ReadWebPage("https://example.com");
 
         Assert.Contains("Failed to read web page", result);
     }

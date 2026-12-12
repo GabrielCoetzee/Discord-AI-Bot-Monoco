@@ -4,5 +4,5 @@ namespace MonocoBot.Services;
 
 public interface IMessageSender
 {
-    Task SendResponseAsync(ISocketMessageChannel channel, string text, List<string> filePaths, ulong replyToId);
+    Task SendResponseAsync(ISocketMessageChannel channel, string text, ulong replyToId);
 }

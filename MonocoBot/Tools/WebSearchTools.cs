@@ -9,10 +9,16 @@ namespace MonocoBot.Tools;
 public class WebSearchTools
 {
     private const string DuckDuckGoUrl = "https://html.duckduckgo.com/html/";
+    private const int MaxResults = 10;
+    private const int MaxSnippetLength = 200;
+    private const int MaxPageLength = 4000;
 
     [Description("Searches the web and returns top results with titles, URLs, and descriptions.")]
     public async Task<string> SearchWeb([Description("The search query")] string query)
     {
+        if (string.IsNullOrWhiteSpace(query))
+            return "No search query was given.";
+
         try
         {
             var html = await DuckDuckGoUrl
@@ -26,42 +32,24 @@ public class WebSearchTools
             var doc = new HtmlDocument();
             doc.LoadHtml(html);
 
-            var output = $"**Search results for:** {query}\n\n";
-            var lines = new List<string>();
-
             var resultBodies = doc.DocumentNode.SelectNodes("//div[contains(@class, 'result__body')]");
-            if (resultBodies is not null)
-            {
-                foreach (var body in resultBodies.Take(10))
-                {
-                    var titleNode = body.SelectSingleNode(".//a[contains(@class, 'result__a')]");
-                    if (titleNode is null) continue;
 
-                    var title = WebUtility.HtmlDecode(titleNode.InnerText.Trim());
-                    var href = titleNode.GetAttributeValue("href", "");
-                    var actualUrl = ExtractDdgUrl(href);
+            // This scrapes HTML, so the layout can change under us. A missing results container
+            // means the scrape broke, which must read differently from a search that genuinely
+            // found nothing — otherwise a silently broken tool looks like an empty internet.
+            if (resultBodies is null)
+                return NoResultsDetected(doc);
 
-                    if (string.IsNullOrEmpty(title) || string.IsNullOrEmpty(actualUrl))
-                        continue;
+            var lines = resultBodies.Take(MaxResults).Select(FormatResult).OfType<string>().ToList();
 
-                    var snippetNode = body.SelectSingleNode(".//a[contains(@class, 'result__snippet')]");
-                    var snippet = snippetNode is not null
-                        ? WebUtility.HtmlDecode(snippetNode.InnerText.Trim())
-                        : "";
+            if (lines.Count == 0)
+                return NoResultsDetected(doc);
 
-                    if (snippet.Length > 200) snippet = snippet[..200] + "...";
-
-                    var line = $"- [{title}]({actualUrl})";
-                    if (!string.IsNullOrEmpty(snippet))
-                        line += $"\n  {snippet}";
-                    lines.Add(line);
-                }
-            }
-
-            if (lines.Count > 0)
-                output += "**Web Results:**\n" + string.Join("\n", lines);
-
-            return output.Trim().Length > 50 ? output.Trim() : "No meaningful results found. Try a different query.";
+            return $"**Search results for:** {query}\n\n{string.Join("\n", lines)}";
+        }
+        catch (FlurlHttpException ex) when (ex.StatusCode == 429)
+        {
+            return "Search is rate limited right now. Try again shortly.";
         }
         catch (Exception ex)
         {
@@ -91,8 +79,8 @@ public class WebSearchTools
             text = Regex.Replace(text, @"\n\s*\n+", "\n\n");
             text = text.Trim();
 
-            if (text.Length > 4000)
-                text = text[..4000] + "\n\n... (content truncated)";
+            if (text.Length > MaxPageLength)
+                text = text[..MaxPageLength] + "\n\n... (content truncated)";
 
             return string.IsNullOrEmpty(text) ? "Could not extract text content from the page." : text;
         }
@@ -100,6 +88,45 @@ public class WebSearchTools
         {
             return $"Failed to read web page: {ex.Message}";
         }
+    }
+
+    private static string NoResultsDetected(HtmlDocument doc)
+    {
+        // DuckDuckGo renders an explicit "no results" block, so its presence distinguishes a real
+        // empty result set from a page we failed to parse.
+        var noResults = doc.DocumentNode.SelectSingleNode("//div[contains(@class, 'no-results')]");
+
+        if (noResults is not null)
+            return "No results found. Try a different query.";
+
+        return "Search is not working right now — the results page could not be read, "
+             + "so treat this as a failure rather than an empty result. Do not guess at an answer.";
+    }
+
+    private static string? FormatResult(HtmlNode body)
+    {
+        var titleNode = body.SelectSingleNode(".//a[contains(@class, 'result__a')]");
+
+        if (titleNode is null)
+            return null;
+
+        var title = WebUtility.HtmlDecode(titleNode.InnerText.Trim());
+        var actualUrl = ExtractDdgUrl(titleNode.GetAttributeValue("href", ""));
+
+        if (string.IsNullOrEmpty(title) || string.IsNullOrEmpty(actualUrl))
+            return null;
+
+        var snippetNode = body.SelectSingleNode(".//a[contains(@class, 'result__snippet')]");
+        var snippet = snippetNode is not null
+            ? WebUtility.HtmlDecode(snippetNode.InnerText.Trim())
+            : "";
+
+        if (snippet.Length > MaxSnippetLength)
+            snippet = snippet[..MaxSnippetLength] + "...";
+
+        var line = $"- [{title}]({actualUrl})";
+
+        return string.IsNullOrEmpty(snippet) ? line : $"{line}\n  {snippet}";
     }
 
     private static string? ExtractDdgUrl(string href)
@@ -113,19 +140,21 @@ public class WebSearchTools
             {
                 var fullUrl = href.StartsWith("//") ? "https:" + href : href;
                 var uri = new Uri(fullUrl);
+
                 foreach (var param in uri.Query.TrimStart('?').Split('&'))
                 {
                     var parts = param.Split('=', 2);
+
                     if (parts.Length == 2 && parts[0] == "uddg")
                         return WebUtility.UrlDecode(parts[1]);
                 }
             }
-            catch { }
+            catch
+            {
+                return null;
+            }
         }
 
-        if (href.StartsWith("http"))
-            return href;
-
-        return null;
+        return href.StartsWith("http") ? href : null;
     }
 }

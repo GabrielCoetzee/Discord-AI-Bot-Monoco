@@ -23,6 +23,3 @@ public record SteamPriceOverview(
     [property: JsonPropertyName("final")] int Final,
     [property: JsonPropertyName("initial")] int Initial,
     [property: JsonPropertyName("discount_percent")] int DiscountPercent);
-
-public record ExchangeRateResponse(
-    [property: JsonPropertyName("rates")] Dictionary<string, double>? Rates);
