@@ -31,6 +31,29 @@ public class ChatUsageReporterTests
     private static ChatResponse Response(UsageDetails? usage)
         => new(new ChatMessage(ChatRole.Assistant, "ok")) { Usage = usage };
 
+    private static object? PropertyOf(RecordedLogEntry entry, string name)
+        => entry.Properties.First(p => p.Key == name).Value;
+
+    /// <summary>
+    /// The trigger is the whole point of the field: it separates what answering people costs
+    /// from what unprompted participation costs, and those move independently.
+    /// </summary>
+    [Fact]
+    public void Report_RecordsAnUnpromptedTurnAsAmbient()
+    {
+        _reporter.Report(Response(new UsageDetails { InputTokenCount = 10 }), Context, ReplyTrigger.Ambient);
+
+        Assert.Equal(ReplyTrigger.Ambient, PropertyOf(_logger.Entries.Single(), "Trigger"));
+    }
+
+    [Fact]
+    public void Report_RecordsAnAnsweredTurnAsAddressed()
+    {
+        _reporter.Report(Response(new UsageDetails { InputTokenCount = 10 }), Context, ReplyTrigger.Addressed);
+
+        Assert.Equal(ReplyTrigger.Addressed, PropertyOf(_logger.Entries.Single(), "Trigger"));
+    }
+
     [Fact]
     public void Report_LogsEveryTokenCount()
     {
@@ -41,7 +64,7 @@ public class ChatUsageReporterTests
             OutputTokenCount = 450,
             ReasoningTokenCount = 300,
             TotalTokenCount = 5450
-        }), Context);
+        }), Context, ReplyTrigger.Addressed);
 
         var entry = Assert.Single(_logger.Entries);
 
@@ -56,7 +79,7 @@ public class ChatUsageReporterTests
     [Fact]
     public void Report_AttributesUsageToTheRequesterAndChannel()
     {
-        _reporter.Report(Response(new UsageDetails { InputTokenCount = 10 }), Context);
+        _reporter.Report(Response(new UsageDetails { InputTokenCount = 10 }), Context, ReplyTrigger.Addressed);
 
         var entry = Assert.Single(_logger.Entries);
 
@@ -69,7 +92,7 @@ public class ChatUsageReporterTests
     {
         // A provider that omits cached or reasoning detail is not the same as one reporting zero.
         // Coercing to 0 would make "caching is off" indistinguishable from "caching never ran".
-        _reporter.Report(Response(new UsageDetails { InputTokenCount = 5000, OutputTokenCount = 450 }), Context);
+        _reporter.Report(Response(new UsageDetails { InputTokenCount = 5000, OutputTokenCount = 450 }), Context, ReplyTrigger.Addressed);
 
         var entry = Assert.Single(_logger.Entries);
 
@@ -84,9 +107,9 @@ public class ChatUsageReporterTests
     [Fact]
     public void Report_NoUsageAtAll_WarnsOnce()
     {
-        _reporter.Report(Response(usage: null), Context);
-        _reporter.Report(Response(usage: null), Context);
-        _reporter.Report(Response(usage: null), Context);
+        _reporter.Report(Response(usage: null), Context, ReplyTrigger.Addressed);
+        _reporter.Report(Response(usage: null), Context, ReplyTrigger.Addressed);
+        _reporter.Report(Response(usage: null), Context, ReplyTrigger.Addressed);
 
         var entry = Assert.Single(_logger.Entries);
 
@@ -101,7 +124,7 @@ public class ChatUsageReporterTests
         // caller's try/catch. A throw here would cost the user an answer they already paid for.
         var reporter = new ChatUsageReporter(new ThrowingLogger<ChatUsageReporter>());
 
-        reporter.Report(Response(new UsageDetails { InputTokenCount = 10 }), Context);
+        reporter.Report(Response(new UsageDetails { InputTokenCount = 10 }), Context, ReplyTrigger.Addressed);
     }
 
     [Fact]
@@ -109,13 +132,13 @@ public class ChatUsageReporterTests
     {
         var reporter = new ChatUsageReporter(new ThrowingLogger<ChatUsageReporter>());
 
-        reporter.Report(Response(usage: null), Context);
+        reporter.Report(Response(usage: null), Context, ReplyTrigger.Addressed);
     }
 
     [Fact]
     public void Report_NoUsage_DoesNotEmitAnInformationEntry()
     {
-        _reporter.Report(Response(usage: null), Context);
+        _reporter.Report(Response(usage: null), Context, ReplyTrigger.Addressed);
 
         Assert.DoesNotContain(_logger.Entries, e => e.Level == LogLevel.Information);
     }

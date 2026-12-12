@@ -33,6 +33,8 @@ public class DiscordBotService : IHostedService
     private readonly IMessageSender _messageSender;
     private readonly IMemoryStore _memoryStore;
     private readonly IUsageReporter _usageReporter;
+    private readonly IBotAddressDetector _addressDetector;
+    private readonly IAmbientParticipationGate _participationGate;
 
     public DiscordBotService(
         DiscordSocketClient discord,
@@ -45,7 +47,9 @@ public class DiscordBotService : IHostedService
         IMessageContextAccessor contextAccessor,
         IMessageSender messageSender,
         IMemoryStore memoryStore,
-        IUsageReporter usageReporter)
+        IUsageReporter usageReporter,
+        IBotAddressDetector addressDetector,
+        IAmbientParticipationGate participationGate)
     {
         _discord = discord;
         _chatClient = chatClient;
@@ -58,6 +62,8 @@ public class DiscordBotService : IHostedService
         _messageSender = messageSender;
         _memoryStore = memoryStore;
         _usageReporter = usageReporter;
+        _addressDetector = addressDetector;
+        _participationGate = participationGate;
     }
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -100,12 +106,27 @@ public class DiscordBotService : IHostedService
         if (message is not SocketUserMessage userMessage || message.Author.IsBot)
             return;
 
-        var isMentioned = userMessage.MentionedUsers.Any(u => u.Id == _discord.CurrentUser.Id);
-        var isDm = message.Channel is IDMChannel;
+        // A thread's own id would escape a denied parent channel and earn its own quiet period.
+        var participationChannelId = ParticipationChannel.IdOf(message.Channel);
 
-        if (!isMentioned && !isDm)
+        if (_addressDetector.IsAddressed(userMessage, _discord.CurrentUser.Id))
+        {
+            await HandleAddressedAsync(message, userMessage);
+
+            // Hoisted out of the three paths below, all of which say something — including the
+            // error notice posted when a reply fails. Leaving it to those paths meant a failed
+            // reply did not restart the quiet period, so the bot could apologise and then
+            // interject unprompted on the very next message.
+            _participationGate.NoteSpoke(participationChannelId);
+
             return;
+        }
 
+        await ConsiderChimingInAsync(message, userMessage, participationChannelId);
+    }
+
+    private async Task HandleAddressedAsync(SocketMessage message, SocketUserMessage userMessage)
+    {
         var content = _contentProcessor.StripBotMention(userMessage.Content, _discord.CurrentUser.Id);
         var context = BuildContext(message);
 
@@ -135,10 +156,10 @@ public class DiscordBotService : IHostedService
 
             _contextAccessor.Current = context;
 
-            var conversation = await _conversationBuilder.BuildAsync(context, message.Channel, userMessage);
+            var conversation = await _conversationBuilder.BuildAddressedAsync(context, message.Channel, userMessage);
             var response = await _chatClient.GetResponseAsync(conversation, _chatOptionsFactory.Create());
 
-            _usageReporter.Report(response, context);
+            _usageReporter.Report(response, context, ReplyTrigger.Addressed);
 
             var responseText = string.IsNullOrWhiteSpace(response.Text)
                 ? "Words fail me. A rare and troubling defeat."
@@ -153,6 +174,66 @@ public class DiscordBotService : IHostedService
             await message.Channel.SendMessageAsync(
                 "❌ Something struck me down mid-thought. The details are in my logs, where they belong.",
                 messageReference: new MessageReference(message.Id));
+        }
+        finally
+        {
+            _contextAccessor.Current = null;
+        }
+    }
+
+    /// <summary>
+    /// Handles a message nobody aimed at the bot: counts it, and only occasionally pays for an
+    /// opinion about it.
+    /// </summary>
+    /// <remarks>
+    /// Nothing is said back to the channel when this fails. Nobody asked for an answer here, so an
+    /// error notice would be the bot interrupting a conversation to complain — the log is the right
+    /// place for it. No typing indicator either: staying silent is the common outcome, and showing
+    /// the bot typing before it says nothing is a tell.
+    /// </remarks>
+    private async Task ConsiderChimingInAsync(
+        SocketMessage message,
+        SocketUserMessage userMessage,
+        ulong participationChannelId)
+    {
+        if (message.Channel is IDMChannel)
+            return;
+
+        _participationGate.NoteActivity(participationChannelId);
+
+        if (!_participationGate.TryOpen(participationChannelId))
+            return;
+
+        var context = BuildContext(message, isUnprompted: true);
+        var inferenceCompleted = false;
+
+        try
+        {
+            _contextAccessor.Current = context;
+
+            var conversation = await _conversationBuilder.BuildAmbientAsync(context, message.Channel, userMessage);
+            var response = await _chatClient.GetResponseAsync(conversation, _chatOptionsFactory.CreateAmbient());
+
+            inferenceCompleted = true;
+
+            _usageReporter.Report(response, context, ReplyTrigger.Ambient);
+
+            if (SilenceDetector.IsSilence(response.Text))
+                return;
+
+            await _messageSender.SendResponseAsync(message.Channel, response.Text);
+
+            _participationGate.NoteSpoke(participationChannelId);
+        }
+        catch (Exception ex)
+        {
+            // Only when nothing was inferred. A turn the model declined was paid for and keeps
+            // its permit; one that threw before answering produced nothing, and a provider
+            // outage would otherwise drain the whole hour and leave the bot mute afterwards.
+            if (!inferenceCompleted)
+                _participationGate.RefundPermit();
+
+            _logger.LogError(ex, "Failed while considering an unprompted reply in channel {ChannelId}", participationChannelId);
         }
         finally
         {
@@ -180,12 +261,13 @@ public class DiscordBotService : IHostedService
         }
     }
 
-    private MessageContext BuildContext(SocketMessage message)
+    private MessageContext BuildContext(SocketMessage message, bool isUnprompted = false)
         => new(
             message.Author.Id,
             _contentProcessor.GetAuthorDisplayName(message.Author),
             message.Channel.Id,
-            (message.Channel as SocketGuildChannel)?.Guild.Id);
+            (message.Channel as SocketGuildChannel)?.Guild.Id,
+            isUnprompted);
 
     private static bool IsForgetCommand(string content)
         => content.Equals("clear", StringComparison.OrdinalIgnoreCase)

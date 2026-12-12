@@ -29,6 +29,44 @@ public class MemoryToolsTests
 
     private void InGuildChannel() => _contextAccessor.Current = new MessageContext(RequesterId, "Venom", 500, GuildId);
 
+    private void Unprompted() => _contextAccessor.Current = new MessageContext(RequesterId, "Venom", 500, GuildId, IsUnprompted: true);
+
+    /// <summary>
+    /// An unprompted turn has no requester — the context names whoever merely happened to speak
+    /// last. Filing under their User scope would put another person's claim in their personal
+    /// memory and record them as having asked for it.
+    /// </summary>
+    [Fact]
+    public async Task Remember_OnAnUnpromptedTurn_GoesToServerScopeNotTheSpeakersOwn()
+    {
+        Unprompted();
+        MemoryEntry? captured = null;
+        _store.AddAsync(Arg.Do<MemoryEntry>(e => captured = e), Arg.Any<CancellationToken>())
+            .Returns(new MemoryWriteResult(true, null));
+
+        await _tools.Remember("Duke", "never pays his share");
+
+        Assert.NotNull(captured);
+        Assert.Equal(MemoryScope.Guild, captured!.Scope);
+        Assert.Equal(GuildId, captured.ScopeId);
+        Assert.NotEqual(RequesterId, captured.ScopeId);
+    }
+
+    [Fact]
+    public async Task Remember_WhenAsked_StillGoesToTheSpeakersOwnScope()
+    {
+        InGuildChannel();
+        MemoryEntry? captured = null;
+        _store.AddAsync(Arg.Do<MemoryEntry>(e => captured = e), Arg.Any<CancellationToken>())
+            .Returns(new MemoryWriteResult(true, null));
+
+        await _tools.Remember("Venom", "plays Expedition 33");
+
+        Assert.NotNull(captured);
+        Assert.Equal(MemoryScope.User, captured!.Scope);
+        Assert.Equal(RequesterId, captured.ScopeId);
+    }
+
     [Fact]
     public async Task Remember_InDirectMessage_MarksFactPrivate()
     {

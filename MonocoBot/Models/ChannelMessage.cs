@@ -6,4 +6,5 @@ public record ChannelMessage(
     string AuthorDisplayName,
     bool IsSelf,
     string Content,
-    DateTimeOffset TimestampUtc);
+    DateTimeOffset TimestampUtc,
+    IReadOnlyList<ChannelParticipant> Mentioned);

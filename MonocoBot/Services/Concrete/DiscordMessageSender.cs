@@ -5,14 +5,16 @@ namespace MonocoBot.Services;
 
 public class DiscordMessageSender : IMessageSender
 {
-    public async Task SendResponseAsync(ISocketMessageChannel channel, string text, ulong replyToId)
+    public async Task SendResponseAsync(ISocketMessageChannel channel, string text, ulong? replyToId = null)
     {
         var chunks = MessageSplitter.Split(text);
         var isFirst = true;
 
         foreach (var chunk in chunks)
         {
-            var reference = isFirst ? new MessageReference(replyToId) : null;
+            var reference = isFirst && replyToId is not null
+                ? new MessageReference(replyToId.Value)
+                : null;
 
             await channel.SendMessageAsync(chunk, messageReference: reference);
 

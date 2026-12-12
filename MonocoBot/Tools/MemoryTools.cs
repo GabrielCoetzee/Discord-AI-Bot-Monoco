@@ -32,7 +32,12 @@ public class MemoryTools
             return "Nothing was given to remember.";
 
         var context = _contextAccessor.Require();
-        var storeToGuild = sharedWithServer && context.GuildId is not null;
+
+        // An unprompted turn has no requester: the "requester" is whoever merely happened to
+        // speak last, so filing a fact in their User scope would put someone else's claim in
+        // their personal memory and record them as having asked for it. Server scope has no
+        // personal owner, which is the honest place for something nobody requested.
+        var storeToGuild = (sharedWithServer || context.IsUnprompted) && context.GuildId is not null;
 
         var entry = new MemoryEntry(
             Guid.NewGuid().ToString("n"),
