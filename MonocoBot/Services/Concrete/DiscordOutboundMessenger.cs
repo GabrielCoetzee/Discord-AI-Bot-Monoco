@@ -13,6 +13,17 @@ public class DiscordOutboundMessenger : IOutboundMessenger
     private readonly IScheduledMessageStore _scheduledMessages;
     private readonly BotOptions _options;
 
+    /// <summary>
+    /// User pings only: @everyone, @here and role pings are suppressed on everything this service
+    /// sends.
+    /// </summary>
+    /// <remarks>
+    /// Those pings key off the bot's own MentionEveryone permission rather than the requester's,
+    /// so without this a requester who may post in a channel but may not ping everyone could have
+    /// the bot do it for them. That is the escalation the permission guardrail exists to refuse.
+    /// </remarks>
+    private static readonly AllowedMentions UsersOnly = new(AllowedMentionTypes.Users);
+
     public DiscordOutboundMessenger(
         IDiscordGateway gateway,
         IUserResolver userResolver,
@@ -42,9 +53,10 @@ public class DiscordOutboundMessenger : IOutboundMessenger
 
         var channel = await target!.CreateDMChannelAsync();
 
-        await channel.SendMessageAsync(Attribute(message, context.RequesterDisplayName));
+        await channel.SendMessageAsync(Attribute(message, context.RequesterDisplayName), allowedMentions: UsersOnly);
 
-        return $"Delivered privately to {target.Username}, attributed to {context.RequesterDisplayName}.";
+        return $"Delivered privately to {target.Username}, attributed to {context.RequesterDisplayName}."
+             + GroupMentionDetector.SuppressionNotice(message);
     }
 
     public async Task<string> SendChannelMessageAsync(MessageContext context, ulong channelId, string message, CancellationToken cancellationToken = default)
@@ -67,9 +79,10 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         if (!_rateLimiter.TryConsume(context.RequesterId, out var retryAfterMinutes))
             return RateLimitRefusal(context.RequesterDisplayName, retryAfterMinutes);
 
-        await ((IMessageChannel)guildChannel).SendMessageAsync(Attribute(message, context.RequesterDisplayName));
+        await ((IMessageChannel)guildChannel).SendMessageAsync(Attribute(message, context.RequesterDisplayName), allowedMentions: UsersOnly);
 
-        return $"Proclaimed in #{guildChannel.Name}, attributed to {context.RequesterDisplayName}.";
+        return $"Proclaimed in #{guildChannel.Name}, attributed to {context.RequesterDisplayName}."
+             + GroupMentionDetector.SuppressionNotice(message);
     }
 
     public async Task<string> ScheduleAsync(MessageContext context, string? toUser, string message, DateTimeOffset dueAtUtc, CancellationToken cancellationToken = default)
@@ -99,7 +112,8 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         try
         {
             if (await _scheduledMessages.TryAddAsync(scheduled, _options.MaxScheduledMessagesPerUser, cancellationToken))
-                return $"Sworn to deliver it at {dueAtUtc:yyyy-MM-dd HH:mm} UTC, attributed to {context.RequesterDisplayName}.";
+                return $"Sworn to deliver it at {dueAtUtc:yyyy-MM-dd HH:mm} UTC, attributed to {context.RequesterDisplayName}."
+                     + GroupMentionDetector.SuppressionNotice(message);
         }
         catch
         {
@@ -130,7 +144,7 @@ public class DiscordOutboundMessenger : IOutboundMessenger
 
             var dm = await user!.CreateDMChannelAsync();
 
-            await dm.SendMessageAsync(body);
+            await dm.SendMessageAsync(body, allowedMentions: UsersOnly);
 
             return;
         }
@@ -148,7 +162,7 @@ public class DiscordOutboundMessenger : IOutboundMessenger
                 throw new InvalidOperationException($"Errand discarded: {refusal}");
         }
 
-        await channel.SendMessageAsync(body);
+        await channel.SendMessageAsync(body, allowedMentions: UsersOnly);
     }
 
     private async Task<(IUser? Target, string? Refusal)> ResolveAndValidateUserAsync(

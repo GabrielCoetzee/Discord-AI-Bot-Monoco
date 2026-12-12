@@ -1,4 +1,4 @@
-using Discord.WebSocket;
+using Discord;
 using MonocoBot.Models;
 
 namespace MonocoBot.Services;
@@ -7,11 +7,11 @@ public class DiscordUserResolver : IUserResolver
 {
     private const int MaxCandidates = 5;
 
-    private readonly DiscordSocketClient _discord;
+    private readonly IGuildDirectory _guilds;
 
-    public DiscordUserResolver(DiscordSocketClient discord)
+    public DiscordUserResolver(IGuildDirectory guilds)
     {
-        _discord = discord;
+        _guilds = guilds;
     }
 
     public IReadOnlyList<ResolvedUser> FindCandidates(ulong requesterId, string nameQuery)
@@ -21,7 +21,7 @@ public class DiscordUserResolver : IUserResolver
 
         var query = nameQuery.Trim().TrimStart('@');
 
-        return [.. SharedGuildMembers(requesterId)
+        return [.. _guilds.MembersSharingGuildsWith(requesterId)
             .Where(m => !m.IsBot)
             .Select(m => new
             {
@@ -42,14 +42,9 @@ public class DiscordUserResolver : IUserResolver
     }
 
     public bool SharesGuildWith(ulong requesterId, ulong targetUserId)
-        => SharedGuildMembers(requesterId).Any(m => m.Id == targetUserId);
+        => _guilds.MembersSharingGuildsWith(requesterId).Any(m => m.Id == targetUserId);
 
-    private IEnumerable<SocketGuildUser> SharedGuildMembers(ulong requesterId)
-        => _discord.Guilds
-            .Where(g => g.GetUser(requesterId) is not null)
-            .SelectMany(g => g.Users);
-
-    private static int MatchRank(SocketGuildUser member, string query)
+    private static int MatchRank(IGuildUser member, string query)
     {
         if (ulong.TryParse(query, out var id) && member.Id == id)
             return 0;

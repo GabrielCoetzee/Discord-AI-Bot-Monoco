@@ -102,8 +102,11 @@ public class ConversationBuilder : IConversationBuilder
         builder.AppendLine(unprompted
             ? $"Most recent speaker: {context.RequesterDisplayName}"
             : $"Speaking with: {context.RequesterDisplayName}");
+        // The closing sentence of the private case is about what may be repeated, not about reach.
+        // Without it the line reads as confinement, and the bot has refused errands elsewhere on
+        // the strength of being in a DM.
         builder.AppendLine(context.IsDirectMessage
-            ? "Setting: a private direct message. Nobody else can read this."
+            ? "Setting: a private direct message. Nobody else can read this. That governs what you may repeat, not where you may act: from here you can still reach any person or channel you could reach anywhere else."
             : "Setting: a public server channel. Anyone here can read what you say.");
 
         AppendRoster(builder, context, turns);

@@ -1,0 +1,35 @@
+using Discord;
+
+namespace MonocoBot.Services;
+
+/// <summary>
+/// Synchronous reads of the guild cache, expressed in Discord's interfaces rather than its socket
+/// types.
+/// </summary>
+/// <remarks>
+/// Exists so the resolvers that rank names and filter by permission can be substituted and tested.
+/// Taking <c>DiscordSocketClient</c> directly is what previously left <c>DiscordUserResolver</c>
+/// with no coverage at all, and the channel filter decides which channel names are disclosed, so
+/// it must not inherit that.
+/// </remarks>
+public interface IGuildDirectory
+{
+    /// <summary>
+    /// Lazy on purpose: <c>SharesGuildWith</c> stops at the first hit, and it runs on every DM
+    /// send and every scheduled delivery. Materialising here walks every member of every shared
+    /// guild before answering.
+    /// </summary>
+    IEnumerable<IGuildUser> MembersSharingGuildsWith(ulong userId);
+
+    IEnumerable<IGuildChannel> ChannelsSharingGuildsWith(ulong userId);
+
+    /// <summary>
+    /// The requester's membership of one guild, or null if they are not in it.
+    /// </summary>
+    /// <remarks>
+    /// This does not itself check that the caller may see the guild — callers must pass a guild id
+    /// they already reached through <see cref="ChannelsSharingGuildsWith"/>, never one supplied by
+    /// the model.
+    /// </remarks>
+    IGuildUser? MemberOf(ulong guildId, ulong userId);
+}

@@ -45,7 +45,9 @@ builder.Services.AddSingleton<IMessageContextAccessor, MessageContextAccessor>()
 builder.Services.AddSingleton<IMessageSender, DiscordMessageSender>();
 builder.Services.AddSingleton<IChannelHistoryProvider, DiscordChannelHistoryProvider>();
 builder.Services.AddSingleton<IConversationBuilder, ConversationBuilder>();
+builder.Services.AddSingleton<IGuildDirectory, DiscordGuildDirectory>();
 builder.Services.AddSingleton<IUserResolver, DiscordUserResolver>();
+builder.Services.AddSingleton<IChannelResolver, DiscordChannelResolver>();
 builder.Services.AddSingleton<IOutboundRateLimiter, SlidingWindowRateLimiter>();
 builder.Services.AddSingleton<IOutboundMessenger, DiscordOutboundMessenger>();
 builder.Services.AddSingleton<IAiToolRegistry, AiToolRegistry>();
