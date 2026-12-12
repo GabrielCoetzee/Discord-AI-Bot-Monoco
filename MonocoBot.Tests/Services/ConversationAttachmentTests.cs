@@ -23,6 +23,7 @@ public class ConversationAttachmentTests
     private const ulong UnseenFileId = 20;
 
     private readonly IChannelHistoryProvider _history = Substitute.For<IChannelHistoryProvider>();
+    private readonly IGuildDirectory _guilds = Substitute.For<IGuildDirectory>();
     private readonly IMemoryStore _store = Substitute.For<IMemoryStore>();
 
     private static ChannelAttachment Attachment(ulong id, string filename)
@@ -46,6 +47,7 @@ public class ConversationAttachmentTests
             _history,
             _store,
             new StubImageLoader(loadedIds),
+            _guilds,
             NullLogger<ConversationBuilder>.Instance,
             Options.Create(new BotOptions { ChannelHistoryWindow = 15 }));
     }

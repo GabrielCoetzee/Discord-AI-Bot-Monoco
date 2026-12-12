@@ -11,10 +11,13 @@ namespace MonocoBot.Services;
 
 public class ConversationBuilder : IConversationBuilder
 {
+    private const int MaxListedServers = 25;
+
     private readonly ISystemPromptProvider _systemPromptProvider;
     private readonly IChannelHistoryProvider _historyProvider;
     private readonly IMemoryStore _memoryStore;
     private readonly IAttachmentImageLoader _imageLoader;
+    private readonly IGuildDirectory _guilds;
     private readonly ILogger<ConversationBuilder> _logger;
     private readonly BotOptions _options;
 
@@ -23,6 +26,7 @@ public class ConversationBuilder : IConversationBuilder
         IChannelHistoryProvider historyProvider,
         IMemoryStore memoryStore,
         IAttachmentImageLoader imageLoader,
+        IGuildDirectory guilds,
         ILogger<ConversationBuilder> logger,
         IOptions<BotOptions> options)
     {
@@ -30,6 +34,7 @@ public class ConversationBuilder : IConversationBuilder
         _historyProvider = historyProvider;
         _memoryStore = memoryStore;
         _imageLoader = imageLoader;
+        _guilds = guilds;
         _logger = logger;
         _options = options.Value;
     }
@@ -142,6 +147,9 @@ public class ConversationBuilder : IConversationBuilder
 
         AppendRoster(builder, context, turns);
 
+        if (!unprompted)
+            AppendReach(builder, context);
+
         await AppendMemoriesAsync(builder, context, cancellationToken);
 
         if (unprompted)
@@ -176,6 +184,63 @@ public class ConversationBuilder : IConversationBuilder
 
         foreach (var (id, displayName) in roster.OrderBy(entry => entry.Value))
             builder.AppendLine($"- {displayName} — <@{id}>");
+    }
+
+    /// <summary>
+    /// The servers the requester shares with the bot, named rather than asserted.
+    /// </summary>
+    /// <remarks>
+    /// An assurance that reach is unrestricted was already two lines above the roster and was
+    /// contradicted anyway: asked from a direct message to speak in another server, the bot
+    /// answered that its paws were bound to this hall — the same refusal a previous fix had
+    /// already addressed with prose. A named server is a fact the model reads; an assurance is an
+    /// instruction it can skip, and skipping instructions is what a low reasoning effort does
+    /// first. The prose stays as the fallback for when nothing resolves.
+    /// <para>
+    /// Withheld on an unprompted turn for the reason <c>FindChannel</c> is: it lists the servers
+    /// of whoever merely spoke last, on a turn that person did not ask for. Enforced at the call
+    /// site and again here, so the rule does not rest on which entry point a caller chose.
+    /// </para>
+    /// <para>
+    /// Omitted entirely when nothing resolves, never rendered empty. The member cache fills
+    /// asynchronously after GUILD_CREATE, so an empty answer may mean the cache is cold rather
+    /// than that the requester shares no server — and an empty list states, as fact, the very
+    /// limit this section exists to disprove.
+    /// </para>
+    /// <para>
+    /// **The list says outright that it is not a census, and that is load-bearing.** The guard
+    /// above only catches a cache that resolved nothing; a cache that resolved *some* of the
+    /// guilds renders a confident list with a real server missing from it, which is the same
+    /// reach lie backed by data rather than merely assumed — harder to shake than the prose, not
+    /// easier. The roster carries the same hedge for the same reason. It also covers the cap,
+    /// which is why no separate truncation notice is needed.
+    /// </para>
+    /// </remarks>
+    private void AppendReach(StringBuilder builder, MessageContext context)
+    {
+        if (context.IsUnprompted)
+            return;
+
+        var servers = _guilds.GuildsSharedWith(context.RequesterId)
+            .OrderBy(guild => guild.Name, StringComparer.OrdinalIgnoreCase)
+            .Take(MaxListedServers)
+            .ToList();
+
+        if (servers.Count == 0)
+            return;
+
+        builder.AppendLine();
+        builder.AppendLine("## Servers you can reach");
+        builder.AppendLine();
+        builder.AppendLine(
+            "These are the servers you and they both belong to. You can carry words into them from wherever you "
+          + "happen to be standing, this hall included; which channels stand open is settled when you look, and "
+          + "again when you speak. This is what is known of them at this moment and not a complete census — look "
+          + "before you conclude a server is beyond you. Reference, not prose: use it, never recite it.");
+        builder.AppendLine();
+
+        foreach (var server in servers)
+            builder.AppendLine($"- {server.Name}{(server.Id == context.GuildId ? " — where you are now" : "")}");
     }
 
     private static void AppendUnpromptedInstruction(StringBuilder builder)

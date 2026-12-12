@@ -24,6 +24,16 @@ public interface IGuildDirectory
     IEnumerable<IGuildChannel> ChannelsSharingGuildsWith(ulong userId);
 
     /// <summary>
+    /// The guilds the user belongs to that the bot is also in.
+    /// </summary>
+    /// <remarks>
+    /// Named for live context rather than derived from <see cref="ChannelsSharingGuildsWith"/>:
+    /// deriving it walks every channel of every shared guild to answer a question about guilds,
+    /// on every addressed turn.
+    /// </remarks>
+    IEnumerable<IGuild> GuildsSharedWith(ulong userId);
+
+    /// <summary>
     /// The requester's membership of one guild, or null if they are not in it.
     /// </summary>
     /// <remarks>

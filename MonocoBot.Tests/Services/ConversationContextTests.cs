@@ -24,6 +24,7 @@ public class ConversationContextTests
 
     private readonly IMemoryStore _store = Substitute.For<IMemoryStore>();
     private readonly IChannelHistoryProvider _history = Substitute.For<IChannelHistoryProvider>();
+    private readonly IGuildDirectory _guilds = Substitute.For<IGuildDirectory>();
 
     private ConversationBuilder Create()
     {
@@ -49,12 +50,34 @@ public class ConversationContextTests
             _history,
             _store,
             new StubImageLoader(),
+            _guilds,
             NullLogger<ConversationBuilder>.Instance,
             Options.Create(new BotOptions { ChannelHistoryWindow = 15 }));
     }
 
     private static MessageContext Context()
         => new(RequesterId, "Venom", ChannelId: 500, GuildId: GuildId);
+
+    /// <remarks>
+    /// The guild stubs are built before the outer Returns is configured: NSubstitute treats a
+    /// substitute configured inside the argument as the call being configured, and throws.
+    /// </remarks>
+    private void SharedServers(params (ulong Id, string Name)[] servers)
+    {
+        var stubs = new List<IGuild>();
+
+        foreach (var (id, name) in servers)
+        {
+            var guild = Substitute.For<IGuild>();
+
+            guild.Id.Returns(id);
+            guild.Name.Returns(name);
+
+            stubs.Add(guild);
+        }
+
+        _guilds.GuildsSharedWith(RequesterId).Returns(stubs);
+    }
 
     private static string LiveContext(List<ChatMessage> messages)
         => messages.First(m => m.Role == ChatRole.System && m.Text!.Contains("Live context")).Text!;
@@ -64,6 +87,14 @@ public class ConversationContextTests
 
     private async Task<List<ChatMessage>> AmbientAsync()
         => await Create().BuildAmbientAsync(Context(), Substitute.For<IMessageChannel>(), Substitute.For<IMessage>());
+
+    private async Task<string> AddressedFromDirectMessageAsync()
+    {
+        var context = new MessageContext(RequesterId, "Venom", ChannelId: 500, GuildId: null);
+
+        return LiveContext(await Create().BuildAddressedAsync(
+            context, Substitute.For<IMessageChannel>(), Substitute.For<IMessage>()));
+    }
 
     [Fact]
     public async Task Roster_ListsEveryoneSeenWithTheirMentionSyntax()
@@ -123,6 +154,97 @@ public class ConversationContextTests
 
         Assert.DoesNotContain(MonocoBot.Constants.SilenceSentinel, liveContext);
         Assert.DoesNotContain("Nobody addressed you", liveContext);
+    }
+
+    /// <summary>
+    /// Asked from a direct message to speak in another server, the bot answered that its paws
+    /// were bound to this hall — twice, with prose in this very context block already telling it
+    /// otherwise. The servers are named here so the claim becomes a fact to read rather than an
+    /// assurance to skip.
+    /// </summary>
+    [Fact]
+    public async Task AddressedTurn_NamesTheServersTheRequesterSharesWithTheBot()
+    {
+        SharedServers((4242, "The Side Quest"));
+
+        var liveContext = LiveContext(await AddressedAsync());
+
+        // Asserted positively as well as by name: three other tests check only that the heading
+        // is absent, and a rename would leave every one of them passing vacuously.
+        Assert.Contains("## Servers you can reach", liveContext);
+        Assert.Contains("The Side Quest", liveContext);
+    }
+
+    /// <summary>
+    /// The setting the bug was reported in, and the one with no guild to resolve anything from.
+    /// Gating the section on a guild channel, or marking a server "where you are now" when there
+    /// is no server to be in, would both pass every other test here.
+    /// </summary>
+    [Fact]
+    public async Task InADirectMessage_TheServersAreStillNamed()
+    {
+        SharedServers((4242, "The Side Quest"));
+
+        var liveContext = await AddressedFromDirectMessageAsync();
+
+        Assert.Contains("The Side Quest", liveContext);
+        Assert.DoesNotContain("where you are now", liveContext);
+    }
+
+    /// <summary>
+    /// The guard above catches a cache that resolved nothing. A cache that resolved only some of
+    /// the guilds renders a confident list with a real server missing, which is the same reach
+    /// lie with data behind it — so the list must say on its face that it is not exhaustive.
+    /// </summary>
+    [Fact]
+    public async Task Reach_DoesNotPresentItselfAsACompleteCensus()
+    {
+        SharedServers((4242, "The Side Quest"));
+
+        var liveContext = LiveContext(await AddressedAsync());
+
+        Assert.Contains("not a complete census", liveContext);
+    }
+
+    [Fact]
+    public async Task Reach_MarksTheServerTheConversationIsAlreadyIn()
+    {
+        SharedServers((GuildId, "This Hall"), (4242, "The Side Quest"));
+
+        var liveContext = LiveContext(await AddressedAsync());
+
+        Assert.Contains("This Hall — where you are now", liveContext);
+        Assert.DoesNotContain("The Side Quest — where you are now", liveContext);
+    }
+
+    /// <summary>
+    /// Withheld for the reason FindChannel is: it lists one person's servers on a turn that
+    /// person did not ask for, keyed on whoever merely spoke last.
+    /// </summary>
+    [Fact]
+    public async Task AmbientTurn_IsToldNothingOfWhereItCouldReach()
+    {
+        SharedServers((4242, "The Side Quest"));
+
+        var liveContext = LiveContext(await AmbientAsync());
+
+        Assert.DoesNotContain("The Side Quest", liveContext);
+        Assert.DoesNotContain("Servers you can reach", liveContext);
+    }
+
+    /// <summary>
+    /// The member cache fills asynchronously after GUILD_CREATE, so nothing resolving may mean
+    /// the cache is cold rather than that the requester shares no server. An empty list would
+    /// state, as fact, the very limit this section exists to disprove.
+    /// </summary>
+    [Fact]
+    public async Task Reach_WhenNothingResolves_SaysNothingRatherThanNowhere()
+    {
+        SharedServers();
+
+        var liveContext = LiveContext(await AddressedAsync());
+
+        Assert.DoesNotContain("Servers you can reach", liveContext);
     }
 
     [Fact]
