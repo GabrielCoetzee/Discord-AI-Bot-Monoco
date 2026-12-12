@@ -17,6 +17,9 @@ public class BotOptions
     public int ChannelHistoryWindow { get; set; } = 15;
     public int MaxChannelHistoryFetch { get; set; } = 100;
 
+    public int MaxImagesPerRequest { get; set; } = 4;
+    public int MaxImageMegabytes { get; set; } = 8;
+
     public string StorageConnectionString { get; set; } = "";
     public string StorageContainerName { get; set; } = "monoco";
     public int MaxMemoriesPerSubject { get; set; } = 30;

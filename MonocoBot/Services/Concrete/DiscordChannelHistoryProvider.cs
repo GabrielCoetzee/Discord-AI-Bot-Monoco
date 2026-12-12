@@ -48,8 +48,12 @@ public class DiscordChannelHistoryProvider : IChannelHistoryProvider
 
         content = _contentProcessor.ResolveUserMentions(content, mentioned.Select(p => (p.Id, p.DisplayName)));
 
-        if (message.Attachments.Count > 0)
-            content = $"{content} [attached: {string.Join(", ", message.Attachments.Select(a => a.Filename))}]".Trim();
+        // Carried as data rather than folded into the text. Only the caller knows whether it can
+        // show the model a picture or merely name the file, and describing it here would impose
+        // one answer on both.
+        var attachments = message.Attachments
+            .Select(a => new ChannelAttachment(a.Id, a.Filename, a.ContentType, a.Url, a.Size))
+            .ToList();
 
         return new ChannelMessage(
             message.Id,
@@ -58,7 +62,8 @@ public class DiscordChannelHistoryProvider : IChannelHistoryProvider
             message.Author.Id == selfId,
             content,
             message.Timestamp.ToUniversalTime(),
-            mentioned);
+            mentioned,
+            attachments);
     }
 
     /// <summary>

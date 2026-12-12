@@ -7,4 +7,8 @@ public record ChannelMessage(
     bool IsSelf,
     string Content,
     DateTimeOffset TimestampUtc,
-    IReadOnlyList<ChannelParticipant> Mentioned);
+    IReadOnlyList<ChannelParticipant> Mentioned,
+    IReadOnlyList<ChannelAttachment>? Attachments = null)
+{
+    public IReadOnlyList<ChannelAttachment> Attachments { get; init; } = Attachments ?? [];
+}

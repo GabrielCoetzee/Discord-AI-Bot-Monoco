@@ -3,6 +3,7 @@ using Discord;
 using Discord.WebSocket;
 using Microsoft.Extensions.Options;
 using MonocoBot.Configuration;
+using MonocoBot.Models;
 using MonocoBot.Services;
 
 namespace MonocoBot.Tools;
@@ -44,8 +45,26 @@ public class ConversationTools
             return "There is nothing further back to read.";
 
         var lines = messages.Select(m =>
-            $"[{m.TimestampUtc:yyyy-MM-dd HH:mm} UTC] {m.AuthorDisplayName}: {m.Content}");
+            $"[{m.TimestampUtc:yyyy-MM-dd HH:mm} UTC] {m.AuthorDisplayName}: {Render(m)}");
 
         return $"{messages.Count} earlier message(s) in this channel:\n{string.Join("\n", lines)}";
+    }
+
+    /// <summary>
+    /// Names a message's attachments and says plainly that this reading cannot show them.
+    /// </summary>
+    /// <remarks>
+    /// Recent images do reach the model as pictures, but nothing read back through here can: the
+    /// tool answers in text. Listing a filename without saying so is what lets a file be taken
+    /// for one that was looked at.
+    /// </remarks>
+    private static string Render(ChannelMessage message)
+    {
+        if (message.Attachments.Count == 0)
+            return message.Content;
+
+        var files = string.Join(", ", message.Attachments.Select(a => a.Filename));
+
+        return $"{message.Content} [attached: {files} — files this reading cannot show you]".TrimStart();
     }
 }
