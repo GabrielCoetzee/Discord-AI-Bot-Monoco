@@ -1,8 +1,10 @@
 using Discord;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MonocoBot.Configuration;
 using MonocoBot.Services;
+using MonocoBot.Tests.Support;
 using NSubstitute;
 
 namespace MonocoBot.Tests.Services;
@@ -52,6 +54,19 @@ public class BotAddressDetectorTests
     [InlineData("Monoco-style, naturally")]
     [InlineData("@monoco are you there")]
     [InlineData("Monoco: what's the weather?")]
+    [InlineData("_Monoco_ help me")]
+    [InlineData("__Monoco__ what now")]
+    [InlineData("~~Monoco~~ never mind")]
+    [InlineData("(Monoco) would know")]
+    [InlineData("Hey Monoco/Esquie which is better")]
+    [InlineData("\"Monoco\", he said")]
+    [InlineData("_Monoco_: what now")]
+    [InlineData("__Monoco__: thoughts?")]
+    [InlineData("_Monoco_'s take")]
+    [InlineData("||_Monoco_||")]
+    [InlineData("_Monoco_-ish")]
+    [InlineData("_Monoco_/Esquie")]
+    [InlineData("Monoco/Esquie: who wins")]
     public void NameSpokenPlainly_IsAddressed(string content)
     {
         Assert.True(_detector.IsAddressed(Message(content), SelfId));
@@ -86,6 +101,14 @@ public class BotAddressDetectorTests
     [InlineData("MONOCO_API_KEY is unset")]
     [InlineData("email monoco@example.com")]
     [InlineData("run `monoco --help`")]
+    [InlineData("<:monoco:12345>!")]
+    [InlineData("lol <:monoco:12345>.")]
+    [InlineData(":monoco:!")]
+    [InlineData("docker run monoco:latest")]
+    [InlineData("monoco:8080 is the health port")]
+    [InlineData("set monoco_token=abc")]
+    [InlineData("the monoco_api_key is unset")]
+    [InlineData("self._monoco_client.Run()")]
     public void NameInsideMarkupOrAnIdentifier_IsNotAddressed(string content)
     {
         Assert.False(_detector.IsAddressed(Message(content), SelfId));
@@ -127,6 +150,68 @@ public class BotAddressDetectorTests
         Assert.False(detector.IsAddressed(Message("anyone up for a game later?"), SelfId));
         Assert.False(detector.IsAddressed(Message("ok."), SelfId));
         Assert.False(detector.IsAddressed(Message("hey, you"), SelfId));
+    }
+
+    /// <summary>
+    /// A fenced block is a paste, not speech. Someone dropping the bot's own logs into a dev
+    /// channel should not make it answer every line.
+    /// </summary>
+    [Fact]
+    public void NameInsideAFencedCodeBlock_IsNotAddressed()
+    {
+        Assert.False(_detector.IsAddressed(Message("```\n[INFO] monoco connected\n```"), SelfId));
+    }
+
+    /// <summary>
+    /// The second case is the one that bites: a greedy fence match would swallow the text
+    /// between two blocks and silently eat the address sitting in it.
+    /// </summary>
+    [Theory]
+    [InlineData("Monoco, look at this:\n```\nsome log\n```")]
+    [InlineData("```\nfirst\n``` Monoco ```\nsecond\n```")]
+    public void NameOutsideAFencedBlockStillCounts(string content)
+    {
+        Assert.True(_detector.IsAddressed(Message(content), SelfId));
+    }
+
+    /// <summary>
+    /// A name the stripper itself removes can never be matched, and would fail as silently as a
+    /// blank one.
+    /// </summary>
+    /// <remarks>
+    /// Asserting only that such a name matches nothing proves nothing: it already matched
+    /// nothing before the guard existed, because the stripper removes the name from the message
+    /// too. The warning is the guard's only observable effect, so the warning is what is pinned.
+    /// </remarks>
+    [Theory]
+    [InlineData("Monoco_Bot")]
+    [InlineData("Monoco.ai")]
+    [InlineData("Monoco!")]
+    public void ConfiguredNameThatCannotBeMatched_WarnsAndDisablesItself(string name)
+    {
+        var logger = new RecordingLogger<BotAddressDetector>();
+        var detector = new BotAddressDetector(Options.Create(new BotOptions { Name = name }), logger);
+
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning);
+        Assert.False(detector.IsAddressed(Message($"hey {name} are you there"), SelfId));
+    }
+
+    [Fact]
+    public void AnOrdinaryConfiguredName_WarnsAboutNothing()
+    {
+        var logger = new RecordingLogger<BotAddressDetector>();
+
+        _ = new BotAddressDetector(Options.Create(new BotOptions { Name = "Monoco" }), logger);
+
+        Assert.Empty(logger.Entries);
+    }
+
+    [Fact]
+    public void MultiWordName_IsStillMatched()
+    {
+        var detector = Detector("Monoco Bot");
+
+        Assert.True(detector.IsAddressed(Message("hey Monoco Bot what's up"), SelfId));
     }
 
     [Fact]

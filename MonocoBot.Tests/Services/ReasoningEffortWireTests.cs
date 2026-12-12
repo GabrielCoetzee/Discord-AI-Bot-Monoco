@@ -22,6 +22,9 @@ public class ReasoningEffortWireTests
     [Description("A tool used only to prove tool definitions survive RawRepresentationFactory.")]
     private static string SampleTool() => "ok";
 
+    [Description("Stands in for a tool an unprompted turn is not allowed to reach.")]
+    private static string WithheldTool() => "ok";
+
     private static (IChatClient Client, ScriptedChatTransport Transport) CreateClient()
     {
         var transport = new ScriptedChatTransport(ScriptedChatTransport.Reply());
@@ -35,7 +38,9 @@ public class ReasoningEffortWireTests
     private static ChatOptionsFactory Factory(string reasoningEffort, float? temperature = null)
     {
         var registry = Substitute.For<IAiToolRegistry>();
-        registry.GetTools().Returns([AIFunctionFactory.Create(SampleTool)]);
+        // Deliberately different: stubbing both with the same function made the ambient
+        // assertion below unable to tell the two sets apart.
+        registry.GetTools().Returns([AIFunctionFactory.Create(SampleTool), AIFunctionFactory.Create(WithheldTool)]);
         registry.GetAmbientTools().Returns([AIFunctionFactory.Create(SampleTool)]);
 
         return new ChatOptionsFactory(registry, Options.Create(new BotOptions
@@ -63,7 +68,7 @@ public class ReasoningEffortWireTests
     }
 
     [Fact]
-    public async Task AmbientOptions_AlsoKeepTheirTools()
+    public async Task AmbientOptions_SendTheRestrictedToolSetToTheWire()
     {
         var (client, transport) = CreateClient();
 
@@ -72,6 +77,7 @@ public class ReasoningEffortWireTests
             Factory("low").CreateAmbient());
 
         Assert.Contains("SampleTool", transport.Body);
+        Assert.DoesNotContain("WithheldTool", transport.Body);
     }
 
     [Fact]

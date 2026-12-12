@@ -14,8 +14,22 @@ public class BotAddressDetector : IBotAddressDetector
 {
     private static readonly char[] Whitespace = [' ', '\t', '\r', '\n'];
 
+    // Emphasis and sentence punctuation wrapped around a word, trimmed before the word is judged.
+    // Without this, "_Monoco_" read as an identifier and "<:monoco:12345>!" slipped past the rule
+    // written to catch it, because one trailing character broke the ends-with test.
+    private static readonly char[] Decoration =
+        ['_', '*', '~', '"', '\'', '(', ')', '[', ']', '{', '}', '!', '?', ',', ';', '.'];
+
+    private static readonly Regex FencedBlock = new("```.*?```", RegexOptions.Singleline | RegexOptions.Compiled);
+
     // A dot with word characters on both sides: a hostname, a filename, a namespace.
     private static readonly Regex DottedIdentifier = new(@"[\p{L}\p{N}]\.[\p{L}\p{N}]", RegexOptions.Compiled);
+
+    // An underscore *between* word characters: MONOCO_API_KEY, monoco_token. Rejecting any
+    // underscore instead threw away "_Monoco_: what now" — trimming only strips the extreme
+    // ends, so one trailing character outside the decoration set left the emphasis marker in
+    // place and the whole address was dropped.
+    private static readonly Regex InteriorUnderscore = new(@"[\p{L}\p{N}]_+[\p{L}\p{N}]", RegexOptions.Compiled);
 
     private readonly Regex? _name;
 
@@ -38,9 +52,22 @@ public class BotAddressDetector : IBotAddressDetector
 
         // Not \b: a configured name could begin or end with a non-word character, and \b would
         // then anchor against the wrong side. Explicit lookarounds hold whatever the name is.
-        _name = new Regex(
+        var pattern = new Regex(
             $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(name)}(?![\p{{L}}\p{{N}}])",
-            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        // A name the stripper itself removes — anything with an underscore, a backtick, an
+        // embedded dot — can never be matched, and would fail as silently as a blank one.
+        if (!pattern.IsMatch(Conversational(name)))
+        {
+            logger.LogWarning(
+                "Bot:Name {Name} reads as an identifier rather than a word, so messages that merely say it "
+              + "will not reach the bot. Mentions and direct messages still work.", name);
+
+            return;
+        }
+
+        _name = pattern;
     }
 
     public bool IsAddressed(IMessage message, ulong selfUserId)
@@ -53,41 +80,66 @@ public class BotAddressDetector : IBotAddressDetector
         if (_name is null || string.IsNullOrWhiteSpace(content))
             return false;
 
-        return _name.IsMatch(StripNonConversationalTokens(content));
+        return _name.IsMatch(Conversational(content));
     }
 
     /// <summary>
-    /// Drops the parts of a message that are not someone talking.
+    /// Reduces a message to the parts of it that are someone talking.
     /// </summary>
     /// <remarks>
-    /// Matching the raw text made a CI link, a log path, an environment variable or a custom
-    /// emoji named after the bot read as being addressed — each one a full-tool reply that skips
-    /// the gate entirely. Removing those tokens first is what lets the name test itself stay a
-    /// plain word match, so "Hey Monoco." and "well...Monoco would know" still reach it.
+    /// Matching raw text made a CI link, a log path, an environment variable and a custom emoji
+    /// each read as being addressed — a full-tool reply that skips the participation gate. Doing
+    /// this first is what lets the name test stay a plain word match, so "Hey Monoco.",
+    /// "_Monoco_", "Monoco: what's the weather" and "Monoco/Esquie" all still reach it.
     /// </remarks>
-    private static string StripNonConversationalTokens(string content)
-        => string.Join(' ', content.Split(Whitespace, StringSplitOptions.RemoveEmptyEntries).Where(IsConversational));
+    private static string Conversational(string content)
+    {
+        var prose = FencedBlock.Replace(content, " ");
 
-    private static bool IsConversational(string token)
+        var words = prose
+            .Split(Whitespace, StringSplitOptions.RemoveEmptyEntries)
+            .Select(token => token.Trim(Decoration))
+            .Where(token => token.Length > 0 && IsSpeech(token));
+
+        return string.Join(' ', words);
+    }
+
+    private static bool IsSpeech(string token)
     {
         // Markup rather than speech: custom emoji, mentions, channel links.
         if (token.StartsWith('<') && token.EndsWith('>'))
             return false;
 
-        // A :shortcode: emoji. Only the wrapped form is dropped: "Monoco: what's the weather"
-        // puts a colon after the name and is someone addressing him.
+        // A :shortcode: emoji. Only the wrapped form is dropped, because "Monoco: what's the
+        // weather" puts a colon after the name and is someone addressing him.
         if (token.Length > 2 && token.StartsWith(':') && token.EndsWith(':'))
             return false;
 
-        // Paths, URLs, identifiers and code spans.
-        if (token.AsSpan().IndexOfAny('/', '\\', '_') >= 0 || token.Contains('`'))
+        if (token.Contains('`') || token.StartsWith('/') || token.StartsWith('\\'))
             return false;
 
-        // An address, not a greeting. A leading @ is left alone: someone typing "@monoco" when
-        // autocomplete failed to fire is addressing the bot.
+        // An internal colon is a scheme, a port or a tag ("monoco:latest"). A trailing one is
+        // address, not markup.
+        var colon = token.IndexOf(':');
+
+        if (colon > 0 && colon < token.Length - 1)
+            return false;
+
+        if (InteriorUnderscore.IsMatch(token))
+            return false;
+
+        // An email address, not a greeting. A leading @ is left alone: someone typing "@monoco"
+        // when autocomplete failed to fire is addressing the bot.
         if (token.IndexOf('@') > 0)
             return false;
 
-        return !DottedIdentifier.IsMatch(token);
+        if (DottedIdentifier.IsMatch(token))
+            return false;
+
+        // A slash marks a path or a URL only alongside a dot. A scheme is not tested for here:
+        // its colon is interior and was already refused above, so the only colons that reach
+        // this line are the trailing kind — the address form — and testing for them cost
+        // "Monoco/Esquie: who wins" instead of catching any URL.
+        return !(token.Contains('/') && token.Contains('.'));
     }
 }

@@ -22,11 +22,17 @@ public class AiToolRegistry : IAiToolRegistry
         // guardrails attribute a send to whoever happens to have spoken last and spend their
         // hourly budget, and Forget destroys memories. On an unprompted turn that person asked
         // for nothing, so none of it may be reached without them.
+        //
+        // Remember is withheld for the same reason. Passive learning was tried and taken back
+        // out: a fact nobody asked to be kept has no owner, so it either lands in the wrong
+        // person's memory or, if stored server-wide instead, carries whatever was said in one
+        // channel into every other one. Overhearing is not consent to write it down.
         var requiresBeingAsked = new AITool[]
         {
             AIFunctionFactory.Create(messengerTools.SendDirectMessage),
             AIFunctionFactory.Create(messengerTools.SendChannelMessage),
             AIFunctionFactory.Create(messengerTools.ScheduleMessage),
+            AIFunctionFactory.Create(memoryTools.Remember),
             AIFunctionFactory.Create(memoryTools.Forget)
         };
 
@@ -39,7 +45,6 @@ public class AiToolRegistry : IAiToolRegistry
             AIFunctionFactory.Create(weatherTools.GetCurrentWeather),
             AIFunctionFactory.Create(weatherTools.GetWeatherForecast),
             AIFunctionFactory.Create(conversationTools.ReadChannelHistory),
-            AIFunctionFactory.Create(memoryTools.Remember),
             AIFunctionFactory.Create(memoryTools.Recall),
             AIFunctionFactory.Create(directoryTools.FindUser),
             .. requiresBeingAsked

@@ -10,13 +10,14 @@ namespace MonocoBot.Tests.Services;
 
 /// <summary>
 /// Every tool withheld on an unprompted turn acts in a person's name: the outbound guardrails
-/// attribute a send to whoever happened to speak last and spend their hourly budget, and Forget
-/// destroys memories. On a turn nobody asked for, that person asked for nothing.
+/// attribute a send to whoever happened to speak last and spend their hourly budget, Forget
+/// destroys memories, and Remember keeps something nobody agreed to have kept. On a turn nobody
+/// asked for, that person asked for nothing.
 /// </summary>
 public class AmbientToolRestrictionTests
 {
     private static readonly string[] RequireBeingAsked =
-        ["SendDirectMessage", "SendChannelMessage", "ScheduleMessage", "Forget"];
+        ["SendDirectMessage", "SendChannelMessage", "ScheduleMessage", "Remember", "Forget"];
 
     private static AiToolRegistry Registry()
         => new(
@@ -73,21 +74,42 @@ public class AmbientToolRestrictionTests
         Assert.Contains("FindUser", names);
     }
 
-    /// <summary>
-    /// Passive learning is the point of a resident, so Remember survives the restriction even
-    /// though it writes.
-    /// </summary>
-    [Fact]
-    public void AmbientTurn_StillRemembers()
-    {
-        Assert.Contains("Remember", Names(Registry().GetAmbientTools()));
-    }
-
     [Fact]
     public void AmbientSetIsTheFullSetMinusExactlyTheWithheldTools()
     {
         var registry = Registry();
 
         Assert.Equal(registry.GetTools().Count - RequireBeingAsked.Length, registry.GetAmbientTools().Count);
+    }
+
+    private static ChatOptionsFactory OptionsFactory()
+        => new(Registry(), Options.Create(new BotOptions()));
+
+    /// <summary>
+    /// Asserted on the options the model is actually handed, not only on the registry.
+    /// </summary>
+    /// <remarks>
+    /// Testing the registry alone left the restriction unenforced: CreateAmbient could be pointed
+    /// at GetTools and the whole suite stayed green, so an unprompted turn would silently regain
+    /// every tool that acts in someone's name.
+    /// </remarks>
+    [Fact]
+    public void AmbientChatOptions_CarryTheRestrictedToolSet()
+    {
+        var names = Names([.. OptionsFactory().CreateAmbient().Tools!]);
+
+        foreach (var withheld in RequireBeingAsked)
+            Assert.DoesNotContain(withheld, names);
+
+        Assert.Contains("SearchWeb", names);
+    }
+
+    [Fact]
+    public void AddressedChatOptions_CarryEveryTool()
+    {
+        var names = Names([.. OptionsFactory().Create().Tools!]);
+
+        foreach (var withheld in RequireBeingAsked)
+            Assert.Contains(withheld, names);
     }
 }

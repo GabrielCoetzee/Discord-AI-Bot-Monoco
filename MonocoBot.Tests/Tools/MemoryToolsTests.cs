@@ -33,23 +33,18 @@ public class MemoryToolsTests
 
     /// <summary>
     /// An unprompted turn has no requester — the context names whoever merely happened to speak
-    /// last. Filing under their User scope would put another person's claim in their personal
-    /// memory and record them as having asked for it.
+    /// last. Nothing of theirs was offered, so nothing is kept. Enforced here as well as by
+    /// withholding the tool, so the rule does not rest on which tool set a caller passed.
     /// </summary>
     [Fact]
-    public async Task Remember_OnAnUnpromptedTurn_GoesToServerScopeNotTheSpeakersOwn()
+    public async Task Remember_OnAnUnpromptedTurn_WritesNothing()
     {
         Unprompted();
-        MemoryEntry? captured = null;
-        _store.AddAsync(Arg.Do<MemoryEntry>(e => captured = e), Arg.Any<CancellationToken>())
-            .Returns(new MemoryWriteResult(true, null));
 
-        await _tools.Remember("Duke", "never pays his share");
+        var result = await _tools.Remember("Duke", "never pays his share");
 
-        Assert.NotNull(captured);
-        Assert.Equal(MemoryScope.Guild, captured!.Scope);
-        Assert.Equal(GuildId, captured.ScopeId);
-        Assert.NotEqual(RequesterId, captured.ScopeId);
+        await _store.DidNotReceive().AddAsync(Arg.Any<MemoryEntry>(), Arg.Any<CancellationToken>());
+        Assert.StartsWith("Refused:", result);
     }
 
     [Fact]

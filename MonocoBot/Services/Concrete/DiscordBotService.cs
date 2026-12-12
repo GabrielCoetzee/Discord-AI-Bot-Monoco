@@ -204,11 +204,14 @@ public class DiscordBotService : IHostedService
         if (!_participationGate.TryOpen(participationChannelId))
             return;
 
-        var context = BuildContext(message, isUnprompted: true);
         var inferenceCompleted = false;
 
         try
         {
+            // Inside the try: the permit is already spent, so anything that throws from here on
+            // has to reach the refund rather than escape into Discord.Net's dispatcher.
+            var context = BuildContext(message, isUnprompted: true);
+
             _contextAccessor.Current = context;
 
             var conversation = await _conversationBuilder.BuildAmbientAsync(context, message.Channel, userMessage);
