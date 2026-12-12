@@ -55,8 +55,16 @@ Blob-backed persistence is optional. With `StorageConnectionString` empty the bo
 ### Services (`MonocoBot/Services/`)
 
 - **DiscordBotService** — Main hosted service. Handles Discord events and orchestrates message processing.
-- **ChatClientFactory** — Static factory creating `IChatClient` for the configured provider via dictionary dispatch (no `switch`), wrapped with Semantic Kernel's `FunctionInvocationChatClient` middleware for automatic tool invocation.
+- **ChatClientFactory** — Static factory creating `IChatClient` for the configured provider via dictionary dispatch (no `switch`), then wrapped with `UseFunctionInvocation()` for automatic tool invocation.
+  Note the built chain is `FunctionInvokingChatClient` → `KernelFunctionInvokingChatClient` → `OpenTelemetryChatClient` → `OpenAIChatClient`: Semantic Kernel's provider registration already contributes a function-invoking layer, so there are **two** stacked. Whether the factory's own call is redundant or load-bearing depends on whether SK's layer invokes `AIFunction`s supplied via `ChatOptions.Tools` rather than only kernel-registered functions — unresolved, so do not remove either layer without testing tool calls end to end.
 - **ChatOptionsFactory** (`IChatOptionsFactory`) — Builds per-request `ChatOptions`: tools, plus the mutually exclusive temperature/reasoning-effort handling described under Configuration.
+- **ChatUsageReporter** (`IUsageReporter`) — Logs token consumption per reply. Records `InputTokenCount`, `CachedInputTokenCount`, `OutputTokenCount`, `ReasoningTokenCount` and `TotalTokenCount`, plus the requester and channel ids for cost attribution — the cached and reasoning figures are what answer "is prompt caching working" and "what is reasoning effort costing", the two levers that actually move the bill. Discord ids are pseudonymous personal data, so log retention applies to them; no message or prompt text is logged.
+  Values are emitted as structured properties, but **no structured sink is configured** — the app registers only the host defaults, and App Service captures the Console provider's formatted text. The numbers are readable and greppable as-is; querying or summing them needs Application Insights or similar added first (which has its own ingestion cost).
+  **Never throws.** `Report` runs after the inference is paid for and before the reply is sent, inside the caller's try/catch, so a failing log sink would otherwise cost the user an answer they were billed for. It swallows everything.
+  **Logs counts, never prices.** Rates change and vary by region, so a hardcoded price would quietly produce confident wrong figures.
+  **Nullable counts are not coerced to zero.** A null means the provider did not report that detail, which is not the same as reporting none — flattening them would make "caching is off" indistinguishable from "caching was never measured".
+  Usage is **summed across tool round-trips** by the function-invoking client, not by this reporter, which reads `response.Usage` verbatim. A tool call resends the whole prompt, so one logged line already covers total consumption for that reply rather than just the final call. `UsageAggregationTests` verifies the summing against a scripted transport and separately asserts production's chain contains a function-invoking client.
+  Reading hazard: when only some calls in a multi-round-trip reply report cached-token detail, the aggregate mixes scopes, so a `cached / input` ratio is only trustworthy if every call reported. Azure includes the detail on every call in practice.
 - **SystemPromptProvider** (`ISystemPromptProvider`) — Loads and caches the system prompt from `Resources/system-prompt.txt`, replacing `{BotName}` with the configured bot name.
 - **ConversationBuilder** (`IConversationBuilder`) — Assembles the prompt: a stable system message, then a volatile "live context" system message (current time, who is speaking, whether the setting is public, remembered facts), then channel history. **The split is deliberate** — keeping the large prompt byte-identical between calls keeps it eligible for prompt caching, so don't fold live context back into the main system message.
 - **DiscordChannelHistoryProvider** (`IChannelHistoryProvider`) — Fetches and normalises recent channel messages (ordered by snowflake `Id`, not timestamp), mapping the bot's own messages to `ChatRole.Assistant`. Owns the single `Describe` mapping so callers never re-implement mention stripping.
@@ -94,7 +102,7 @@ Blob-backed persistence is optional. With `StorageConnectionString` empty the bo
 
 ### AI Tool System (`MonocoBot/Tools/`)
 
-Tool classes are registered in DI and wrapped by `AiToolRegistry`. Methods use `[Description]` attributes for AI discovery. The Semantic Kernel `FunctionInvocationChatClient` middleware handles automatic tool invocation.
+Tool classes are registered in DI and wrapped by `AiToolRegistry`. Methods use `[Description]` attributes for AI discovery. The function-invoking middleware in the chat client chain handles automatic tool invocation.
 
 **Do not list tools in `system-prompt.txt`.** Names and descriptions already reach the model through `ChatOptions.Tools`; duplicating them in the prompt previously drifted out of sync and advertised three Steam tools that did not exist. The prompt carries usage *policy* only.
 
@@ -142,7 +150,9 @@ Oldest facts are evicted per subject past `MaxMemoriesPerSubject`. `MemoryWriteR
 
 `MonocoBot.Tests/` — xUnit tests with NSubstitute for mocks and Flurl.Http test fixtures for HTTP mocking.
 
-Covers: MessageSplitter, MessageContentProcessor, SystemPromptProvider, SlidingWindowRateLimiter (including refund and zero-limit), MemoryTools and ConversationBuilder (scoping and the DM-privacy invariant), DiscordOutboundMessenger (scheduling guardrails and delivery-time re-authorisation), BlobMemoryStore/BlobScheduledMessageStore (mutation-retry correctness), MessengerTools (invariant timestamp parsing), ChatOptionsFactory (reasoning-effort wire format), DateTimeTools, CurrencyHelper, SteamTools, WeatherTools, WebSearchTools.
+Covers: MessageSplitter, MessageContentProcessor, SystemPromptProvider, SlidingWindowRateLimiter (including refund and zero-limit), MemoryTools and ConversationBuilder (scoping and the DM-privacy invariant), DiscordOutboundMessenger (scheduling guardrails and delivery-time re-authorisation), BlobMemoryStore/BlobScheduledMessageStore (mutation-retry correctness), MessengerTools (invariant timestamp parsing), ChatOptionsFactory (reasoning-effort wire format), ChatUsageReporter (token logging), usage aggregation across round-trips, DateTimeTools, CurrencyHelper, SteamTools, WeatherTools, WebSearchTools.
+
+`Support/ScriptedChatTransport` is the shared fake HTTP transport for the OpenAI client: it captures outgoing request bodies and replies with scripted completions, so the real Microsoft.Extensions.AI mapping and the function-invocation middleware run without a live endpoint. Build its JSON fixtures with the serializer rather than interpolated raw strings — brace escaping there is easy to get subtly wrong and fails confusingly. `Support/RecordingLogger` captures log entries with their structured state so tests assert on individual property values, not formatted strings.
 
 When adding a test, check it can actually fail: a guard that only asserts framework type relationships, or that compares two values derived from the same unchanged source, passes just as happily against the bug it was written for.
 

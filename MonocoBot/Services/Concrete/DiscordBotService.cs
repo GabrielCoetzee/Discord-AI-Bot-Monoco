@@ -32,6 +32,7 @@ public class DiscordBotService : IHostedService
     private readonly IMessageContextAccessor _contextAccessor;
     private readonly IMessageSender _messageSender;
     private readonly IMemoryStore _memoryStore;
+    private readonly IUsageReporter _usageReporter;
 
     public DiscordBotService(
         DiscordSocketClient discord,
@@ -43,7 +44,8 @@ public class DiscordBotService : IHostedService
         IMessageContentProcessor contentProcessor,
         IMessageContextAccessor contextAccessor,
         IMessageSender messageSender,
-        IMemoryStore memoryStore)
+        IMemoryStore memoryStore,
+        IUsageReporter usageReporter)
     {
         _discord = discord;
         _chatClient = chatClient;
@@ -55,6 +57,7 @@ public class DiscordBotService : IHostedService
         _contextAccessor = contextAccessor;
         _messageSender = messageSender;
         _memoryStore = memoryStore;
+        _usageReporter = usageReporter;
     }
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -134,6 +137,9 @@ public class DiscordBotService : IHostedService
 
             var conversation = await _conversationBuilder.BuildAsync(context, message.Channel, userMessage);
             var response = await _chatClient.GetResponseAsync(conversation, _chatOptionsFactory.Create());
+
+            _usageReporter.Report(response, context);
+
             var responseText = string.IsNullOrWhiteSpace(response.Text)
                 ? "Words fail me. A rare and troubling defeat."
                 : response.Text;

@@ -1,13 +1,12 @@
 using System.ClientModel;
 using System.ClientModel.Primitives;
 using System.ComponentModel;
-using System.Text;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using MonocoBot.Configuration;
 using MonocoBot.Services;
+using MonocoBot.Tests.Support;
 using NSubstitute;
-using OpenAI;
 
 namespace MonocoBot.Tests.Services;
 
@@ -20,46 +19,14 @@ namespace MonocoBot.Tests.Services;
 /// </summary>
 public class ReasoningEffortWireTests
 {
-    private const string CannedResponse = """
-        {"id":"x","object":"chat.completion","created":1,"model":"gpt-5-mini",
-         "choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
-         "usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
-        """;
-
-    private sealed class CapturingHandler : HttpMessageHandler
-    {
-        public string Body { get; private set; } = "";
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            if (request.Content is not null)
-                Body = await request.Content.ReadAsStringAsync(cancellationToken);
-
-            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
-            {
-                Content = new StringContent(CannedResponse, Encoding.UTF8, "application/json")
-            };
-        }
-    }
-
     [Description("A tool used only to prove tool definitions survive RawRepresentationFactory.")]
     private static string SampleTool() => "ok";
 
-    private static (IChatClient Client, CapturingHandler Handler) CreateClient()
+    private static (IChatClient Client, ScriptedChatTransport Transport) CreateClient()
     {
-        var handler = new CapturingHandler();
+        var transport = new ScriptedChatTransport(ScriptedChatTransport.Reply());
 
-        var openAiClient = new OpenAIClient(new ApiKeyCredential("fake-key"), new OpenAIClientOptions
-        {
-            Endpoint = new Uri("https://localhost/v1"),
-            Transport = new HttpClientPipelineTransport(new HttpClient(handler))
-        });
-
-        var chatClient = new ChatClientBuilder(openAiClient.GetChatClient("gpt-5-mini").AsIChatClient())
-            .UseFunctionInvocation()
-            .Build();
-
-        return (chatClient, handler);
+        return (ScriptedChatTransport.CreateChatClient(transport), transport);
     }
 
     private static ChatOptions CreateOptions(string reasoningEffort, float? temperature = null)
@@ -79,55 +46,55 @@ public class ReasoningEffortWireTests
     [Fact]
     public async Task ChatOptionsFactory_SendsReasoningEffortToTheWire()
     {
-        var (client, handler) = CreateClient();
+        var (client, transport) = CreateClient();
 
         await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], CreateOptions("low"));
 
-        Assert.Contains("\"reasoning_effort\":\"low\"", handler.Body);
+        Assert.Contains("\"reasoning_effort\":\"low\"", transport.Body);
     }
 
     [Fact]
     public async Task ChatOptionsFactory_ReasoningEffortDoesNotClobberTools()
     {
-        var (client, handler) = CreateClient();
+        var (client, transport) = CreateClient();
 
         await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], CreateOptions("low"));
 
-        Assert.Contains("SampleTool", handler.Body);
+        Assert.Contains("SampleTool", transport.Body);
     }
 
     [Fact]
     public async Task ChatOptionsFactory_ReasoningEffortSuppressesTemperature()
     {
-        var (client, handler) = CreateClient();
+        var (client, transport) = CreateClient();
 
         await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], CreateOptions("low", temperature: 0.7f));
 
-        Assert.DoesNotContain("temperature", handler.Body);
+        Assert.DoesNotContain("temperature", transport.Body);
     }
 
     [Fact]
     public async Task ChatOptionsFactory_WithoutReasoningEffort_SendsTemperature()
     {
-        var (client, handler) = CreateClient();
+        var (client, transport) = CreateClient();
 
         await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], CreateOptions("", temperature: 0.7f));
 
-        Assert.Contains("\"temperature\":0.7", handler.Body);
-        Assert.DoesNotContain("reasoning_effort", handler.Body);
+        Assert.Contains("\"temperature\":0.7", transport.Body);
+        Assert.DoesNotContain("reasoning_effort", transport.Body);
     }
 
     [Fact]
     public async Task ChatOptionsFactory_SendsReasoningEffort_OnTheAzureClientToo()
     {
-        var handler = new CapturingHandler();
+        var transport = new ScriptedChatTransport(ScriptedChatTransport.Reply());
 
         var azureClient = new Azure.AI.OpenAI.AzureOpenAIClient(
             new Uri("https://fake.openai.azure.com/"),
             new ApiKeyCredential("fake-key"),
             new Azure.AI.OpenAI.AzureOpenAIClientOptions
             {
-                Transport = new HttpClientPipelineTransport(new HttpClient(handler))
+                Transport = new HttpClientPipelineTransport(new HttpClient(transport))
             });
 
         var client = new ChatClientBuilder(azureClient.GetChatClient("gpt-5-mini").AsIChatClient())
@@ -136,14 +103,14 @@ public class ReasoningEffortWireTests
 
         await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], CreateOptions("low"));
 
-        Assert.Contains("\"reasoning_effort\":\"low\"", handler.Body);
-        Assert.Contains("SampleTool", handler.Body);
+        Assert.Contains("\"reasoning_effort\":\"low\"", transport.Body);
+        Assert.Contains("SampleTool", transport.Body);
     }
 
     [Fact]
     public async Task AdditionalProperties_AreSilentlyDropped_SoDoNotUseThemForReasoningEffort()
     {
-        var (client, handler) = CreateClient();
+        var (client, transport) = CreateClient();
 
         await client.GetResponseAsync(
             [new ChatMessage(ChatRole.User, "hello")],
@@ -152,6 +119,6 @@ public class ReasoningEffortWireTests
                 AdditionalProperties = new AdditionalPropertiesDictionary { ["reasoning_effort"] = "low" }
             });
 
-        Assert.DoesNotContain("reasoning_effort", handler.Body);
+        Assert.DoesNotContain("reasoning_effort", transport.Body);
     }
 }

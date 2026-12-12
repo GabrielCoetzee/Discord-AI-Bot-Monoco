@@ -45,6 +45,7 @@ builder.Services.AddSingleton<IOutboundRateLimiter, SlidingWindowRateLimiter>();
 builder.Services.AddSingleton<IOutboundMessenger, DiscordOutboundMessenger>();
 builder.Services.AddSingleton<IAiToolRegistry, AiToolRegistry>();
 builder.Services.AddSingleton<IChatOptionsFactory, ChatOptionsFactory>();
+builder.Services.AddSingleton<IUsageReporter, ChatUsageReporter>();
 
 // Blob-backed persistence is optional: with no connection string the bot still runs, and the
 // memory and scheduling tools report that they are unconfigured rather than failing at startup.
