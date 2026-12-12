@@ -13,17 +13,20 @@ public class ConversationTools
     private readonly DiscordSocketClient _discord;
     private readonly IChannelHistoryProvider _historyProvider;
     private readonly IMessageContextAccessor _contextAccessor;
+    private readonly IBotTimeZone _timeZone;
     private readonly BotOptions _options;
 
     public ConversationTools(
         DiscordSocketClient discord,
         IChannelHistoryProvider historyProvider,
         IMessageContextAccessor contextAccessor,
+        IBotTimeZone timeZone,
         IOptions<BotOptions> options)
     {
         _discord = discord;
         _historyProvider = historyProvider;
         _contextAccessor = contextAccessor;
+        _timeZone = timeZone;
         _options = options.Value;
     }
 
@@ -45,7 +48,7 @@ public class ConversationTools
             return "There is nothing further back to read.";
 
         var lines = messages.Select(m =>
-            $"[{m.TimestampUtc:yyyy-MM-dd HH:mm} UTC] {m.AuthorDisplayName}: {Render(m)}");
+            $"[{TimeZoneInfo.ConvertTime(m.TimestampUtc, _timeZone.Zone):yyyy-MM-dd HH:mm}] {m.AuthorDisplayName}: {Render(m)}");
 
         return $"{messages.Count} earlier message(s) in this channel:\n{string.Join("\n", lines)}";
     }

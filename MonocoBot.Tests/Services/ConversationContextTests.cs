@@ -26,6 +26,11 @@ public class ConversationContextTests
     private readonly IChannelHistoryProvider _history = Substitute.For<IChannelHistoryProvider>();
     private readonly IGuildDirectory _guilds = Substitute.For<IGuildDirectory>();
 
+    /// <summary>
+    /// A fixed instant, so the transcript stamp can be checked against the configured zone.
+    /// </summary>
+    private static readonly DateTimeOffset StampedAt = new(2026, 12, 13, 18, 30, 0, TimeSpan.Zero);
+
     private ConversationBuilder Create()
     {
         var prompt = Substitute.For<ISystemPromptProvider>();
@@ -34,7 +39,7 @@ public class ConversationContextTests
         _history.GetRecentAsync(Arg.Any<IMessageChannel>(), Arg.Any<int>(), Arg.Any<ulong?>(), Arg.Any<CancellationToken>())
             .Returns(new List<ChannelMessage>
             {
-                new(1, RequesterId, "Venom", false, "hey @Duke, look at this", DateTimeOffset.UtcNow,
+                new(1, RequesterId, "Venom", false, "hey @Duke, look at this", StampedAt,
                     [new ChannelParticipant(DukeId, "Duke")]),
                 new(2, 99, "Monoco", true, "Owowow! A fine sight.", DateTimeOffset.UtcNow, [])
             });
@@ -51,6 +56,7 @@ public class ConversationContextTests
             _store,
             new StubImageLoader(),
             _guilds,
+            new FixedTimeZone(),
             NullLogger<ConversationBuilder>.Instance,
             Options.Create(new BotOptions { ChannelHistoryWindow = 15 }));
     }
@@ -254,5 +260,23 @@ public class ConversationContextTests
 
         Assert.Equal("STABLE PROMPT", messages[0].Text);
         Assert.Contains("Live context", messages[1].Text);
+    }
+
+    /// <summary>
+    /// Transcript stamps are in the same zone as the clock at the top of the prompt.
+    /// </summary>
+    /// <remarks>
+    /// Two clocks in one prompt is worse than one wrong clock: "remind me an hour after his last
+    /// message" straddles both, and at low reasoning effort either may win. The live-context line
+    /// and every line it describes have to agree.
+    /// </remarks>
+    [Fact]
+    public async Task TheTranscriptIsStampedInTheConfiguredZone()
+    {
+        var messages = await AddressedAsync();
+
+        // 18:30Z is 20:30 where the bot reckons it is; stamping it 18:30 would contradict the clock.
+        Assert.Contains(messages, m => m.Text?.Contains("2026-12-13 20:30") == true);
+        Assert.DoesNotContain(messages, m => m.Text?.Contains("UTC") == true);
     }
 }

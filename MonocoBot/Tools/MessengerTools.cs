@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
 using MonocoBot.Services;
 
 namespace MonocoBot.Tools;
@@ -11,11 +10,13 @@ public class MessengerTools
 
     private readonly IOutboundMessenger _messenger;
     private readonly IMessageContextAccessor _contextAccessor;
+    private readonly IBotTimeZone _timeZone;
 
-    public MessengerTools(IOutboundMessenger messenger, IMessageContextAccessor contextAccessor)
+    public MessengerTools(IOutboundMessenger messenger, IMessageContextAccessor contextAccessor, IBotTimeZone timeZone)
     {
         _messenger = messenger;
         _contextAccessor = contextAccessor;
+        _timeZone = timeZone;
     }
 
     [Description("Sends a private message to a companion on behalf of the person speaking to you. " +
@@ -46,24 +47,19 @@ public class MessengerTools
         "A footer naming the sender is appended automatically, so do not append their name to the message yourself, " +
         "and do not sign it with your own name either — you are already shown as its author.")]
     public async Task<string> ScheduleMessage(
-        [Description("When to deliver it, as an ISO-8601 UTC timestamp such as 2026-12-12T18:30:00Z. Compute this from the current time given in your context.")] string whenUtc,
+        [Description("When to deliver it, as an ISO-8601 timestamp such as 2026-12-12T18:30:00. " +
+            "Write the hour as the person said it; it is read in the zone named in your context, so add no offset of your own. " +
+            "Append an offset such as +05:30 only when they named a time in some other zone.")] string when,
         [Description("The message to deliver, written in your own voice")] string message,
         [Description("Optional display name of a companion to deliver it to privately; leave empty to deliver it in this channel")] string? toUser = null,
         [Description("The Discord user ID of the person this message is aimed at, so that they are actually notified when it arrives in a channel. " +
             "Their mention is placed at the head of the message automatically, so do not write their name or mention into the message text. " +
             "Supply it whenever the errand names someone; use FindUser to look them up.")] ulong? addressUserId = null)
     {
-        // Parsed as invariant and assumed UTC: the default parse honours the host culture and
-        // timezone, so a timestamp without a trailing Z would shift by the server's offset and
-        // an ambiguous date like 03/04 would swap day and month between machines.
-        var parsed = DateTimeOffset.TryParse(
-            whenUtc,
-            CultureInfo.InvariantCulture,
-            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-            out var dueAt);
-
-        if (!parsed)
-            return $"Could not read '{whenUtc}' as a time. Use an ISO-8601 UTC timestamp such as 2026-12-12T18:30:00Z.";
+        // Read in the bot's own zone rather than assumed to be UTC. Assuming UTC is what made
+        // "remind me at 22:00" arrive at midnight for anyone not sitting on the meridian.
+        if (_timeZone.Read(when) is not { } dueAt)
+            return $"Could not read '{when}' as a time. Use an ISO-8601 timestamp such as 2026-12-12T18:30:00.";
 
         var delay = dueAt - DateTimeOffset.UtcNow;
 

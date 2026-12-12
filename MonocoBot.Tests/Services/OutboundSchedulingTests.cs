@@ -5,6 +5,8 @@ using MonocoBot.Models;
 using MonocoBot.Services;
 using NSubstitute;
 
+using MonocoBot.Tests.Support;
+
 namespace MonocoBot.Tests.Services;
 
 /// <summary>
@@ -34,8 +36,22 @@ public class OutboundSchedulingTests
         AllowRate(true);
     }
 
+    /// <remarks>
+    /// A rewriter that changes nothing: turning dead tags into live ones has its own tests, and
+    /// these are about the scheduling guardrails.
+    /// </remarks>
+    private static IMentionRewriter PassThrough()
+    {
+        var rewriter = Substitute.For<IMentionRewriter>();
+
+        rewriter.Rewrite(Arg.Any<string>()).Returns(call => call.Arg<string>());
+        rewriter.RewriteIn(Arg.Any<ulong>(), Arg.Any<string>()).Returns(call => call.ArgAt<string>(1));
+
+        return rewriter;
+    }
+
     private DiscordOutboundMessenger Create(int maxScheduled = 10)
-        => new(_gateway, _userResolver, _rateLimiter, _store,
+        => new(_gateway, _userResolver, _rateLimiter, _store, PassThrough(), new FixedTimeZone(),
             Options.Create(new BotOptions { MaxScheduledMessagesPerUser = maxScheduled }));
 
     private void AllowRate(bool allowed)

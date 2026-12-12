@@ -5,6 +5,8 @@ using MonocoBot.Models;
 using MonocoBot.Services;
 using NSubstitute;
 
+using MonocoBot.Tests.Support;
+
 namespace MonocoBot.Tests.Services;
 
 /// <summary>
@@ -25,6 +27,8 @@ public class OutboundAddressingTests
     private const ulong SelfId = 9999;
     private const ulong ChannelId = 500;
 
+    private const ulong DeliveryGuildId = 8888;
+
     private static readonly MessageContext Context = new(RequesterId, "Venom", ChannelId, GuildId: 7777);
 
     private readonly IDiscordGateway _gateway = Substitute.For<IDiscordGateway>();
@@ -41,8 +45,75 @@ public class OutboundAddressingTests
             .Returns(call => { call[1] = 0; return true; });
     }
 
+    /// <summary>
+    /// Everybody's dead tags are resolved, not only the addressee's.
+    /// </summary>
+    /// <remarks>
+    /// "@Driftr and @DukeMonday, come at once" left "@Driftr" as text that notifies nobody while
+    /// reading exactly like a summons. Resolved against the *delivery* channel's guild, because an
+    /// errand is routinely carried to a server the requester asked from somewhere else — and from
+    /// a DM there is no asking guild at all.
+    /// </remarks>
+    [Fact]
+    public async Task EveryonesTagsAreResolvedAgainstTheDeliveryChannelsGuild()
+    {
+        var channel = PostableGuildChannel(addresseeIsMember: true);
+        var rewriter = Substitute.For<IMentionRewriter>();
+
+        rewriter.RewriteIn(DeliveryGuildId, "@Driftr, come at once").Returns("<@5005>, come at once");
+        _gateway.GetMessageChannelAsync(ChannelId).Returns(channel);
+
+        var messenger = new DiscordOutboundMessenger(
+            _gateway, _userResolver, _rateLimiter, _store, rewriter, new FixedTimeZone(), Options.Create(new BotOptions()));
+
+        await messenger.SendChannelMessageAsync(Context, ChannelId, "@Driftr, come at once", AddresseeId);
+
+        Assert.Contains("<@5005>", SentText(channel));
+        rewriter.Received().RewriteIn(DeliveryGuildId, "@Driftr, come at once");
+    }
+
+    /// <summary>
+    /// A summons the attribution footer would cut away is placed at the head instead.
+    /// </summary>
+    /// <remarks>
+    /// Truncation inserts its ellipsis inside the room the footer leaves, so three fewer characters
+    /// of the message survive than the budget claimed. A mention in those three was reported as
+    /// "who is summoned by it" and then cut off — the exact lie the notices exist to prevent.
+    /// </remarks>
+    [Fact]
+    public async Task ASummonsTheFooterWouldCutIsPlacedAtTheHead()
+    {
+        var channel = PostableGuildChannel(addresseeIsMember: true);
+        var footer = $"\n-# Borne at the behest of {Context.RequesterDisplayName}.";
+        var mention = $"<@{AddresseeId}>";
+
+        // Exactly fills the room the footer leaves, putting the mention in the last characters —
+        // which is where the ellipsis lands.
+        var written = new string('x', 2000 - footer.Length - mention.Length) + mention;
+
+        _gateway.GetMessageChannelAsync(ChannelId).Returns(channel);
+
+        await Create().SendChannelMessageAsync(Context, ChannelId, written, AddresseeId);
+
+        Assert.StartsWith(mention, SentText(channel));
+    }
+
+    /// <remarks>
+    /// A rewriter that changes nothing: turning dead tags into live ones has its own tests, and
+    /// these are about the guardrails.
+    /// </remarks>
+    private static IMentionRewriter PassThrough()
+    {
+        var rewriter = Substitute.For<IMentionRewriter>();
+
+        rewriter.Rewrite(Arg.Any<string>()).Returns(call => call.Arg<string>());
+        rewriter.RewriteIn(Arg.Any<ulong>(), Arg.Any<string>()).Returns(call => call.ArgAt<string>(1));
+
+        return rewriter;
+    }
+
     private DiscordOutboundMessenger Create()
-        => new(_gateway, _userResolver, _rateLimiter, _store, Options.Create(new BotOptions()));
+        => new(_gateway, _userResolver, _rateLimiter, _store, PassThrough(), new FixedTimeZone(), Options.Create(new BotOptions()));
 
     /// <summary>
     /// A channel the requester and the bot may both speak in. <paramref name="addresseeIsMember"/>
@@ -55,6 +126,9 @@ public class OutboundAddressingTests
         var guildChannel = (IGuildChannel)channel;
 
         guildChannel.Guild.Returns(guild);
+        // Deliberately not the guild on Context: an errand is carried to a server other than the
+        // one it was asked in, and from a DM the asking guild does not exist.
+        guildChannel.GuildId.Returns(DeliveryGuildId);
         guildChannel.Name.Returns("general-chat");
         guild.Name.Returns("The Side Quest");
 
@@ -70,6 +144,7 @@ public class OutboundAddressingTests
 
         var addressee = Substitute.For<IGuildUser>();
         addressee.DisplayName.Returns("DukeMonday");
+        addressee.Username.Returns("dukemonday2409");
         addressee.GetPermissions(guildChannel).Returns(new ChannelPermissions(viewChannel: addresseeSeesChannel, sendMessages: addresseeSeesChannel));
 
         guild.GetUserAsync(AddresseeId, Arg.Any<CacheMode>(), Arg.Any<RequestOptions>())
@@ -223,6 +298,26 @@ public class OutboundAddressingTests
         Assert.Contains("The hour has come.", sent);
     }
 
+    /// <summary>
+    /// The messenger strips the model's duplicate greeting before sending.
+    /// </summary>
+    /// <remarks>
+    /// One case only. The input space belongs to <see cref="SalutationStripperTests"/>, which
+    /// needs no guild-channel-permission scaffold to exercise it; this pins that the messenger
+    /// is wired to the stripper at all, which no unit test of the stripper can show.
+    /// </remarks>
+    [Fact]
+    public async Task AGreetingForSomeoneAlreadySummonedIsRemoved()
+    {
+        var channel = PostableGuildChannel(addresseeIsMember: true);
+
+        _gateway.GetMessageChannelAsync(ChannelId).Returns(channel);
+
+        await Create().SendChannelMessageAsync(Context, ChannelId, "DukeMonday, you suck", AddresseeId);
+
+        Assert.StartsWith($"<@{AddresseeId}>, you suck", SentText(channel));
+    }
+
     /// <remarks>
     /// Membership alone was the original check, and it is not enough: Discord mentions a member
     /// who cannot view the channel and notifies nobody, so the errand reported a summons that
@@ -280,6 +375,62 @@ public class OutboundAddressingTests
         Assert.Contains("could not confirm", result);
         Assert.DoesNotContain("is summoned by it", result);
     }
+
+    /// <summary>
+    /// A failed lookup still summons them exactly once.
+    /// </summary>
+    /// <remarks>
+    /// This path cannot strip a greeting — the lookup that would have supplied the display name is
+    /// the thing that failed — but it must not hail them twice either, which is what sending the
+    /// raw message behind a prepended mention did.
+    /// </remarks>
+    [Fact]
+    public async Task AFailedLookupDoesNotSummonThemTwice()
+    {
+        var channel = ThrowingLookupChannel();
+
+        _gateway.GetMessageChannelAsync(ChannelId).Returns(channel);
+
+        await Create().SendChannelMessageAsync(Context, ChannelId, $"<@{AddresseeId}> you suck", AddresseeId);
+
+        Assert.Equal(1, Occurrences(SentText(channel), $"<@{AddresseeId}>"));
+    }
+
+    /// <summary>
+    /// The branches that summon nobody leave the words exactly as written.
+    /// </summary>
+    /// <remarks>
+    /// A greeting in the message, not merely its absence: asserting only that no mention appears
+    /// would pass just as happily if these paths started stripping the name they never replace.
+    /// </remarks>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task ABranchThatSummonsNobodyKeepsTheGreeting(bool addresseeIsMember, bool addresseeSeesChannel)
+    {
+        var channel = PostableGuildChannel(addresseeIsMember, addresseeSeesChannel);
+
+        _gateway.GetMessageChannelAsync(ChannelId).Returns(channel);
+
+        await Create().SendChannelMessageAsync(Context, ChannelId, "DukeMonday, you suck", AddresseeId);
+
+        Assert.StartsWith("DukeMonday, you suck", SentText(channel));
+    }
+
+    [Fact]
+    public async Task AnErrandNamingNobodyKeepsTheGreeting()
+    {
+        var channel = PostableGuildChannel(addresseeIsMember: true);
+
+        _gateway.GetMessageChannelAsync(ChannelId).Returns(channel);
+
+        await Create().SendChannelMessageAsync(Context, ChannelId, "DukeMonday, you suck");
+
+        Assert.StartsWith("DukeMonday, you suck", SentText(channel));
+    }
+
+    private static int Occurrences(string text, string value)
+        => (text.Length - text.Replace(value, "").Length) / value.Length;
 
     /// <remarks>
     /// ClaimDueAsync deletes before delivering, so a throw anywhere in here destroys the errand.

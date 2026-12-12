@@ -21,6 +21,17 @@ public interface IGuildDirectory
     /// </summary>
     IEnumerable<IGuildUser> MembersSharingGuildsWith(ulong userId);
 
+    /// <summary>
+    /// The members of one guild, for resolving a name the model wrote into a mention.
+    /// </summary>
+    /// <remarks>
+    /// Lazy for the reason above, and cache-only like the rest of this adapter: a member the cache
+    /// has not filled in yet is simply not found, so a tag goes out as the dead text it already
+    /// was. Callers must pass a guild id reached from the message being answered, never one the
+    /// model supplied.
+    /// </remarks>
+    IEnumerable<IGuildUser> MembersOf(ulong guildId);
+
     IEnumerable<IGuildChannel> ChannelsSharingGuildsWith(ulong userId);
 
     /// <summary>

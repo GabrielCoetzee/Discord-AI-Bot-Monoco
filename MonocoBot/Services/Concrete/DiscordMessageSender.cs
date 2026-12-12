@@ -5,6 +5,13 @@ namespace MonocoBot.Services;
 
 public class DiscordMessageSender : IMessageSender
 {
+    private readonly IMentionRewriter _mentionRewriter;
+
+    public DiscordMessageSender(IMentionRewriter mentionRewriter)
+    {
+        _mentionRewriter = mentionRewriter;
+    }
+
     /// <summary>
     /// User pings only, and the person being replied to still gets theirs.
     /// </summary>
@@ -25,7 +32,8 @@ public class DiscordMessageSender : IMessageSender
 
     public async Task SendResponseAsync(ISocketMessageChannel channel, string text, ulong? replyToId = null)
     {
-        var chunks = MessageSplitter.Split(text);
+        // Before splitting, so a tag is never cut across two messages.
+        var chunks = MessageSplitter.Split(_mentionRewriter.Rewrite(text));
         var isFirst = true;
 
         foreach (var chunk in chunks)

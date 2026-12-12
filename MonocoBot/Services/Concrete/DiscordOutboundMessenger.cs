@@ -11,6 +11,10 @@ public class DiscordOutboundMessenger : IOutboundMessenger
     private readonly IUserResolver _userResolver;
     private readonly IOutboundRateLimiter _rateLimiter;
     private readonly IScheduledMessageStore _scheduledMessages;
+    private const string Ellipsis = "...";
+
+    private readonly IMentionRewriter _mentionRewriter;
+    private readonly IBotTimeZone _timeZone;
     private readonly BotOptions _options;
 
     /// <summary>
@@ -29,12 +33,16 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         IUserResolver userResolver,
         IOutboundRateLimiter rateLimiter,
         IScheduledMessageStore scheduledMessages,
+        IMentionRewriter mentionRewriter,
+        IBotTimeZone timeZone,
         IOptions<BotOptions> options)
     {
         _gateway = gateway;
         _userResolver = userResolver;
         _rateLimiter = rateLimiter;
         _scheduledMessages = scheduledMessages;
+        _mentionRewriter = mentionRewriter;
+        _timeZone = timeZone;
         _options = options.Value;
     }
 
@@ -79,7 +87,7 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         if (!_rateLimiter.TryConsume(context.RequesterId, out var retryAfterMinutes))
             return RateLimitRefusal(context.RequesterDisplayName, retryAfterMinutes);
 
-        var (body, addressNotice) = await AddressAsync(guildChannel, addressUserId, message);
+        var (body, addressNotice) = await AddressAsync(guildChannel, addressUserId, message, context.RequesterDisplayName);
 
         await ((IMessageChannel)guildChannel).SendMessageAsync(Attribute(body, context.RequesterDisplayName), allowedMentions: UsersOnly);
 
@@ -118,7 +126,7 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         try
         {
             if (await _scheduledMessages.TryAddAsync(scheduled, _options.MaxScheduledMessagesPerUser, cancellationToken))
-                return $"Sworn to deliver it at {dueAtUtc:yyyy-MM-dd HH:mm} UTC, attributed to {context.RequesterDisplayName}."
+                return $"Sworn to deliver it at {_timeZone.Local(dueAtUtc):yyyy-MM-dd HH:mm}, attributed to {context.RequesterDisplayName}."
                      + addressNotice
                      + GroupMentionDetector.SuppressionNotice(message);
         }
@@ -176,7 +184,7 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         // The addressee is re-resolved rather than trusted: they may have left in the meantime,
         // and a mention for someone who is gone notifies no one. Unlike the requester check
         // above this does not discard the errand — the words were still asked for.
-        var (addressed, _) = await AddressAsync(guildChannel, scheduled.AddressUserId, scheduled.Message);
+        var (addressed, _) = await AddressAsync(guildChannel, scheduled.AddressUserId, scheduled.Message, scheduled.RequesterDisplayName);
 
         await channel.SendMessageAsync(Attribute(addressed, scheduled.RequesterDisplayName), allowedMentions: UsersOnly);
     }
@@ -284,15 +292,23 @@ public class DiscordOutboundMessenger : IOutboundMessenger
     /// The wording is tense-neutral so the scheduling path can report the same findings about an
     /// errand that has not been delivered yet, rather than reimplementing them and drifting.
     /// </para>
+    /// <para>
+    /// The guild rewriter runs first and over everything, so a tag the model wrote for anyone else
+    /// present — "@Driftr and @DukeMonday, come at once" — notifies them rather than sitting in the
+    /// message as dead text. Resolved against the *delivery* channel's guild, never the one the
+    /// errand was asked in.
+    /// </para>
     /// </remarks>
-    private static async Task<(string Body, string Notice)> AddressAsync(IGuildChannel channel, ulong? addressUserId, string message)
+    private async Task<(string Body, string Notice)> AddressAsync(IGuildChannel channel, ulong? addressUserId, string message, string requesterDisplayName)
     {
+        message = _mentionRewriter.RewriteIn(channel.GuildId, message);
+
         // Zero is not a user: a model asked for an optional integer supplies it for "none", and
         // taking it at face value writes a literal <@0> into the message.
         if (addressUserId is null or 0)
             return (message, " No one was addressed directly, so this reached the room rather than a person.");
 
-        var addressed = $"<@{addressUserId.Value}> {message}";
+        var budget = AttributionBudget(requesterDisplayName);
 
         IGuildUser? target;
 
@@ -302,7 +318,12 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         }
         catch
         {
-            return (addressed, " I could not confirm they are there, so I cannot promise they were summoned.");
+            // Still summoned, with no name to strip: the lookup failed, so the display name is
+            // unknown, but the mention may well work. Routed through the stripper regardless, or a
+            // message that already summons them is given a second mention on this path alone.
+            return (
+                SalutationStripper.Address(addressUserId.Value, message, null, budget),
+                " I could not confirm they are there, so I cannot promise they were summoned.");
         }
 
         if (target is null)
@@ -311,7 +332,9 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         if (!target.GetPermissions(channel).ViewChannel)
             return (message, $" {target.DisplayName} cannot see #{channel.Name}, so no one is summoned by this.");
 
-        return (addressed, $" Addressed to {target.DisplayName}, who is summoned by it.");
+        return (
+            SalutationStripper.Address(addressUserId.Value, message, target.DisplayName, budget),
+            $" Addressed to {target.DisplayName}, who is summoned by it.");
     }
 
     /// <summary>
@@ -349,15 +372,35 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         if (channel is not IGuildChannel guildChannel)
             return " There is no server here to summon anyone from, so no one will be addressed.";
 
-        var (_, notice) = await AddressAsync(guildChannel, addressUserId, "");
+        // An empty message, because only the notice is wanted; nothing can be truncated, so the
+        // footer this probe will never append needs no room reserved.
+        var (_, notice) = await AddressAsync(guildChannel, addressUserId, "", "");
 
         return notice;
     }
 
+    /// <summary>
+    /// How much of the message is certain to survive the attribution footer.
+    /// </summary>
+    /// <remarks>
+    /// The ellipsis is subtracted because truncation inserts it *inside* that room, so three fewer
+    /// characters of the message actually survive. Without it a mention ending in the last three
+    /// characters read as reaching Discord and was then cut away, with the tool reporting a summons.
+    /// </remarks>
+    private static int AttributionBudget(string requesterDisplayName)
+    {
+        var available = Constants.DiscordMaxMessageLength - Footer(requesterDisplayName).Length;
+
+        return Math.Max(0, available - Ellipsis.Length);
+    }
+
+    private static string Footer(string requesterDisplayName)
+        => $"\n-# Borne at the behest of {requesterDisplayName}.";
+
     private static string Attribute(string message, string requesterDisplayName)
     {
-        var footer = $"\n-# Borne at the behest of {requesterDisplayName}.";
-        var available = Constants.DiscordMaxMessageLength - footer.Length;
+        var footer = Footer(requesterDisplayName);
+        var available = AttributionBudget(requesterDisplayName);
 
         if (available <= 0)
             return footer[..Constants.DiscordMaxMessageLength];
@@ -370,7 +413,7 @@ public class DiscordOutboundMessenger : IOutboundMessenger
 
     private static string TruncateWithoutSplittingSurrogates(string value, int available)
     {
-        var ellipsis = available > 3 ? "..." : "";
+        var ellipsis = available > Ellipsis.Length ? Ellipsis : "";
         var length = available - ellipsis.Length;
 
         if (char.IsHighSurrogate(value[length - 1]))

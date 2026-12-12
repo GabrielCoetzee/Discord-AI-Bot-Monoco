@@ -3,6 +3,8 @@ using MonocoBot.Services;
 using MonocoBot.Tools;
 using NSubstitute;
 
+using MonocoBot.Tests.Support;
+
 namespace MonocoBot.Tests.Tools;
 
 public class MessengerToolsTests
@@ -26,7 +28,7 @@ public class MessengerToolsTests
                 Arg.Any<CancellationToken>())
             .Returns("scheduled");
 
-        _tools = new MessengerTools(_messenger, _contextAccessor);
+        _tools = new MessengerTools(_messenger, _contextAccessor, new FixedTimeZone());
     }
 
     /// <summary>
@@ -70,22 +72,36 @@ public class MessengerToolsTests
     }
 
     [Fact]
-    public async Task ScheduleMessage_TimestampWithoutZone_IsTreatedAsUtc()
+    public async Task ScheduleMessage_TimestampWithoutZone_IsReadInTheBotsOwnZone()
     {
-        // The default DateTimeOffset.TryParse honours the host timezone, so on a UTC+2 machine a
-        // bare timestamp silently became 16:30Z. Parsing must not depend on where the bot runs.
+        // Assuming UTC is what made "remind me at 22:00" arrive at midnight. A bare hour is the
+        // hour the person said, in the zone live context names to the model.
         var date = DateTimeOffset.UtcNow.AddDays(30).UtcDateTime.Date;
-        var when = $"{date:yyyy-MM-dd}T18:30:00";
 
-        await _tools.ScheduleMessage(when, "remember the duel");
+        await _tools.ScheduleMessage($"{date:yyyy-MM-dd}T18:30:00", "remember the duel");
 
-        // 18:30 with no zone must mean 18:30 UTC. On a UTC+2 host the unfixed parse yielded 16:30Z.
-        Assert.Equal(new DateTime(date.Year, date.Month, date.Day, 18, 30, 0, DateTimeKind.Utc),
+        // 18:30 in UTC+2 is 16:30Z. Reading it as UTC would deliver the reminder two hours late.
+        Assert.Equal(new DateTime(date.Year, date.Month, date.Day, 16, 30, 0, DateTimeKind.Utc),
+            _captured.UtcDateTime);
+    }
+
+    /// <remarks>
+    /// Someone naming a time in another zone is still obeyed exactly, which is the only way the
+    /// bot can serve anyone outside its configured one.
+    /// </remarks>
+    [Fact]
+    public async Task ScheduleMessage_AnExplicitOffsetIsHonouredAsWritten()
+    {
+        var date = DateTimeOffset.UtcNow.AddDays(30).UtcDateTime.Date;
+
+        await _tools.ScheduleMessage($"{date:yyyy-MM-dd}T18:30:00+05:30", "remember the duel");
+
+        Assert.Equal(new DateTime(date.Year, date.Month, date.Day, 13, 0, 0, DateTimeKind.Utc),
             _captured.UtcDateTime);
     }
 
     [Fact]
-    public async Task ScheduleMessage_ExplicitZuluIsUnchanged()
+    public async Task ScheduleMessage_AUtcTimestampIsStillHonoured()
     {
         var date = DateTimeOffset.UtcNow.AddDays(30).UtcDateTime.Date;
 
@@ -108,7 +124,7 @@ public class MessengerToolsTests
         // have transposed day and month, which is the drift this guards against.
         Assert.Equal(target.Month, _captured.UtcDateTime.Month);
         Assert.Equal(target.Day, _captured.UtcDateTime.Day);
-        Assert.Equal(18, _captured.UtcDateTime.Hour);
+        Assert.Equal(16, _captured.UtcDateTime.Hour);
     }
 
     [Fact]

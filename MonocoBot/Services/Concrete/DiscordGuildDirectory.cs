@@ -15,6 +15,9 @@ public class DiscordGuildDirectory : IGuildDirectory
     public IEnumerable<IGuildUser> MembersSharingGuildsWith(ulong userId)
         => SharedGuilds(userId).SelectMany(g => g.Users);
 
+    public IEnumerable<IGuildUser> MembersOf(ulong guildId)
+        => _discord.GetGuild(guildId)?.Users ?? [];
+
     public IEnumerable<IGuildChannel> ChannelsSharingGuildsWith(ulong userId)
         => SharedGuilds(userId).SelectMany(g => g.Channels);
 

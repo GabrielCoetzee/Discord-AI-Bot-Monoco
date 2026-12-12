@@ -42,6 +42,8 @@ builder.Services.AddSingleton<IBotAddressDetector, BotAddressDetector>();
 // lifetime would reset every quiet period and remove the only bound on unprompted replies.
 builder.Services.AddSingleton<IAmbientParticipationGate, AmbientParticipationGate>();
 builder.Services.AddSingleton<IMessageContextAccessor, MessageContextAccessor>();
+builder.Services.AddSingleton<IBotTimeZone, BotTimeZone>();
+builder.Services.AddSingleton<IMentionRewriter, GuildMentionRewriter>();
 builder.Services.AddSingleton<IMessageSender, DiscordMessageSender>();
 builder.Services.AddSingleton<IChannelHistoryProvider, DiscordChannelHistoryProvider>();
 builder.Services.AddSingleton<IAttachmentImageLoader, AttachmentImageLoader>();

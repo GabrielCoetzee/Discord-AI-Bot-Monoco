@@ -5,6 +5,8 @@ using MonocoBot.Models;
 using MonocoBot.Services;
 using NSubstitute;
 
+using MonocoBot.Tests.Support;
+
 namespace MonocoBot.Tests.Services;
 
 /// <summary>
@@ -40,8 +42,22 @@ public class OutboundMentionTests
             .Returns(call => { call[1] = 0; return true; });
     }
 
+    /// <remarks>
+    /// A rewriter that changes nothing: turning dead tags into live ones has its own tests, and
+    /// these are about the guardrails.
+    /// </remarks>
+    private static IMentionRewriter PassThrough()
+    {
+        var rewriter = Substitute.For<IMentionRewriter>();
+
+        rewriter.Rewrite(Arg.Any<string>()).Returns(call => call.Arg<string>());
+        rewriter.RewriteIn(Arg.Any<ulong>(), Arg.Any<string>()).Returns(call => call.ArgAt<string>(1));
+
+        return rewriter;
+    }
+
     private DiscordOutboundMessenger Create()
-        => new(_gateway, _userResolver, _rateLimiter, _store, Options.Create(new BotOptions()));
+        => new(_gateway, _userResolver, _rateLimiter, _store, PassThrough(), new FixedTimeZone(), Options.Create(new BotOptions()));
 
     /// <summary>
     /// Found by argument type rather than position, so a change to Discord.Net's long parameter

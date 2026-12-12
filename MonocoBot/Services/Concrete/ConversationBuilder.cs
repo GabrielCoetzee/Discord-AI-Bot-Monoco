@@ -18,6 +18,7 @@ public class ConversationBuilder : IConversationBuilder
     private readonly IMemoryStore _memoryStore;
     private readonly IAttachmentImageLoader _imageLoader;
     private readonly IGuildDirectory _guilds;
+    private readonly IBotTimeZone _timeZone;
     private readonly ILogger<ConversationBuilder> _logger;
     private readonly BotOptions _options;
 
@@ -27,6 +28,7 @@ public class ConversationBuilder : IConversationBuilder
         IMemoryStore memoryStore,
         IAttachmentImageLoader imageLoader,
         IGuildDirectory guilds,
+        IBotTimeZone timeZone,
         ILogger<ConversationBuilder> logger,
         IOptions<BotOptions> options)
     {
@@ -35,6 +37,7 @@ public class ConversationBuilder : IConversationBuilder
         _memoryStore = memoryStore;
         _imageLoader = imageLoader;
         _guilds = guilds;
+        _timeZone = timeZone;
         _logger = logger;
         _options = options.Value;
     }
@@ -94,13 +97,13 @@ public class ConversationBuilder : IConversationBuilder
     /// produced the original complaint in reverse — the model was handed a filename, took it for
     /// a picture it ought to be able to describe, and had to admit it could not.
     /// </remarks>
-    private static ChatMessage ToChatMessage(ChannelMessage message, IReadOnlyDictionary<ulong, LoadedImage> images)
+    private ChatMessage ToChatMessage(ChannelMessage message, IReadOnlyDictionary<ulong, LoadedImage> images)
     {
         // The assistant role carries text only, and the bot posts no files of its own.
         if (message.IsSelf)
             return new ChatMessage(ChatRole.Assistant, message.Content);
 
-        var stamp = message.TimestampUtc.ToString("yyyy-MM-dd HH:mm 'UTC'");
+        var stamp = TimeZoneInfo.ConvertTime(message.TimestampUtc, _timeZone.Zone).ToString("yyyy-MM-dd HH:mm");
         var seen = message.Attachments.Where(a => images.ContainsKey(a.Id)).ToList();
         var unseen = message.Attachments.Where(a => !images.ContainsKey(a.Id)).ToList();
 
@@ -134,7 +137,14 @@ public class ConversationBuilder : IConversationBuilder
 
         builder.AppendLine("# Live context");
         builder.AppendLine();
-        builder.AppendLine($"Current time: {DateTimeOffset.UtcNow:dddd, yyyy-MM-dd HH:mm 'UTC'}");
+        // Local, not UTC. Told the time in UTC the model wrote its timestamps in UTC, so "remind
+        // me at 22:00" was scheduled for midnight. The zone is named and the offset shown so a
+        // time said in another zone can still be converted rather than guessed at.
+        var now = _timeZone.Now;
+
+        builder.AppendLine(
+            $"Current time: {now:dddd, yyyy-MM-dd HH:mm} ({now:zzz}, {_timeZone.Zone.Id}). " +
+            "Every time you are shown is in this zone, and times anyone names are too unless they say otherwise.");
         builder.AppendLine(unprompted
             ? $"Most recent speaker: {context.RequesterDisplayName}"
             : $"Speaking with: {context.RequesterDisplayName}");
