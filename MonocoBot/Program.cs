@@ -36,6 +36,11 @@ builder.Services.AddSingleton<ISystemPromptProvider>(sp =>
 
 builder.Services.AddSingleton<IDiscordGateway, DiscordGateway>();
 builder.Services.AddSingleton<IMessageContentProcessor, MessageContentProcessor>();
+builder.Services.AddSingleton<IBotAddressDetector, BotAddressDetector>();
+
+// Singleton because it is the bot's memory of when it last spoke in each channel; a shorter
+// lifetime would reset every quiet period and remove the only bound on unprompted replies.
+builder.Services.AddSingleton<IAmbientParticipationGate, AmbientParticipationGate>();
 builder.Services.AddSingleton<IMessageContextAccessor, MessageContextAccessor>();
 builder.Services.AddSingleton<IMessageSender, DiscordMessageSender>();
 builder.Services.AddSingleton<IChannelHistoryProvider, DiscordChannelHistoryProvider>();

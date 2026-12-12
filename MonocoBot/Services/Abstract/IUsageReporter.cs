@@ -5,5 +5,5 @@ namespace MonocoBot.Services;
 
 public interface IUsageReporter
 {
-    void Report(ChatResponse response, MessageContext context);
+    void Report(ChatResponse response, MessageContext context, ReplyTrigger trigger);
 }

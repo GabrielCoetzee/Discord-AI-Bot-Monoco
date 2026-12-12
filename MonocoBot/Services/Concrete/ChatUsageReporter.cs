@@ -22,13 +22,13 @@ public class ChatUsageReporter : IUsageReporter
         _logger = logger;
     }
 
-    public void Report(ChatResponse response, MessageContext context)
+    public void Report(ChatResponse response, MessageContext context, ReplyTrigger trigger)
     {
         // Measurement must never cost a reply. By the time this runs the inference is paid for and
         // the answer is in hand, and the caller treats any throw here as a failed reply.
         try
         {
-            Record(response, context);
+            Record(response, context, trigger);
         }
         catch (Exception)
         {
@@ -36,7 +36,7 @@ public class ChatUsageReporter : IUsageReporter
         }
     }
 
-    private void Record(ChatResponse response, MessageContext context)
+    private void Record(ChatResponse response, MessageContext context, ReplyTrigger trigger)
     {
         var usage = response.Usage;
 
@@ -50,9 +50,14 @@ public class ChatUsageReporter : IUsageReporter
         // Cached input is a subset of InputTokenCount and reasoning a subset of OutputTokenCount,
         // not additions to them. A null means the provider did not report that detail, which is
         // not the same as zero — so neither is coerced.
+        //
+        // Trigger separates what answering people costs from what unprompted participation costs,
+        // which are the two figures that move independently. An ambient turn is recorded even when
+        // the model chose to stay silent: it was still paid for.
         _logger.LogInformation(
-            "Reply usage: input={InputTokens} cachedInput={CachedInputTokens} output={OutputTokens} "
+            "Reply usage: trigger={Trigger} input={InputTokens} cachedInput={CachedInputTokens} output={OutputTokens} "
           + "reasoning={ReasoningTokens} total={TotalTokens} requester={RequesterId} channel={ChannelId}",
+            trigger,
             usage.InputTokenCount,
             usage.CachedInputTokenCount,
             usage.OutputTokenCount,

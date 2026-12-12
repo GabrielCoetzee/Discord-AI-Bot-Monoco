@@ -22,6 +22,9 @@ public class ReasoningEffortWireTests
     [Description("A tool used only to prove tool definitions survive RawRepresentationFactory.")]
     private static string SampleTool() => "ok";
 
+    [Description("Stands in for a tool an unprompted turn is not allowed to reach.")]
+    private static string WithheldTool() => "ok";
+
     private static (IChatClient Client, ScriptedChatTransport Transport) CreateClient()
     {
         var transport = new ScriptedChatTransport(ScriptedChatTransport.Reply());
@@ -30,17 +33,51 @@ public class ReasoningEffortWireTests
     }
 
     private static ChatOptions CreateOptions(string reasoningEffort, float? temperature = null)
+        => Factory(reasoningEffort, temperature).Create();
+
+    private static ChatOptionsFactory Factory(string reasoningEffort, float? temperature = null)
     {
         var registry = Substitute.For<IAiToolRegistry>();
-        registry.GetTools().Returns([AIFunctionFactory.Create(SampleTool)]);
+        // Deliberately different: stubbing both with the same function made the ambient
+        // assertion below unable to tell the two sets apart.
+        registry.GetTools().Returns([AIFunctionFactory.Create(SampleTool), AIFunctionFactory.Create(WithheldTool)]);
+        registry.GetAmbientTools().Returns([AIFunctionFactory.Create(SampleTool)]);
 
-        var factory = new ChatOptionsFactory(registry, Options.Create(new BotOptions
+        return new ChatOptionsFactory(registry, Options.Create(new BotOptions
         {
             AiReasoningEffort = reasoningEffort,
             AiTemperature = temperature
         }));
+    }
 
-        return factory.Create();
+    /// <summary>
+    /// There are two routes to the wire now. An unprompted turn builds its own ChatOptions, and
+    /// if that path ever grows its own construction these tests would not notice the regression
+    /// they exist to catch.
+    /// </summary>
+    [Fact]
+    public async Task AmbientOptions_AlsoSendReasoningEffortToTheWire()
+    {
+        var (client, transport) = CreateClient();
+
+        await client.GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "hello")],
+            Factory("low").CreateAmbient());
+
+        Assert.Contains("\"reasoning_effort\":\"low\"", transport.Body);
+    }
+
+    [Fact]
+    public async Task AmbientOptions_SendTheRestrictedToolSetToTheWire()
+    {
+        var (client, transport) = CreateClient();
+
+        await client.GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "hello")],
+            Factory("low").CreateAmbient());
+
+        Assert.Contains("SampleTool", transport.Body);
+        Assert.DoesNotContain("WithheldTool", transport.Body);
     }
 
     [Fact]

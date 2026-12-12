@@ -32,6 +32,14 @@ public class MemoryTools
             return "Nothing was given to remember.";
 
         var context = _contextAccessor.Require();
+
+        // Enforced here as well as by withholding the tool, so the rule holds on its own rather
+        // than resting on which tool set a caller happened to pass. An unprompted turn has no
+        // requester — the context names whoever merely spoke last — so there is nobody to own
+        // the fact, and nobody who agreed to it being kept.
+        if (context.IsUnprompted)
+            return "Refused: I only keep things when someone asks me to, and nobody asked.";
+
         var storeToGuild = sharedWithServer && context.GuildId is not null;
 
         var entry = new MemoryEntry(

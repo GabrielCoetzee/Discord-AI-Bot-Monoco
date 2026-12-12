@@ -29,6 +29,39 @@ public class MemoryToolsTests
 
     private void InGuildChannel() => _contextAccessor.Current = new MessageContext(RequesterId, "Venom", 500, GuildId);
 
+    private void Unprompted() => _contextAccessor.Current = new MessageContext(RequesterId, "Venom", 500, GuildId, IsUnprompted: true);
+
+    /// <summary>
+    /// An unprompted turn has no requester — the context names whoever merely happened to speak
+    /// last. Nothing of theirs was offered, so nothing is kept. Enforced here as well as by
+    /// withholding the tool, so the rule does not rest on which tool set a caller passed.
+    /// </summary>
+    [Fact]
+    public async Task Remember_OnAnUnpromptedTurn_WritesNothing()
+    {
+        Unprompted();
+
+        var result = await _tools.Remember("Duke", "never pays his share");
+
+        await _store.DidNotReceive().AddAsync(Arg.Any<MemoryEntry>(), Arg.Any<CancellationToken>());
+        Assert.StartsWith("Refused:", result);
+    }
+
+    [Fact]
+    public async Task Remember_WhenAsked_StillGoesToTheSpeakersOwnScope()
+    {
+        InGuildChannel();
+        MemoryEntry? captured = null;
+        _store.AddAsync(Arg.Do<MemoryEntry>(e => captured = e), Arg.Any<CancellationToken>())
+            .Returns(new MemoryWriteResult(true, null));
+
+        await _tools.Remember("Venom", "plays Expedition 33");
+
+        Assert.NotNull(captured);
+        Assert.Equal(MemoryScope.User, captured!.Scope);
+        Assert.Equal(RequesterId, captured.ScopeId);
+    }
+
     [Fact]
     public async Task Remember_InDirectMessage_MarksFactPrivate()
     {

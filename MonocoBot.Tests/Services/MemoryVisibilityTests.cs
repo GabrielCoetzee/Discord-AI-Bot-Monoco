@@ -33,7 +33,7 @@ public class MemoryVisibilityTests
         _history.GetRecentAsync(Arg.Any<IMessageChannel>(), Arg.Any<int>(), Arg.Any<ulong?>(), Arg.Any<CancellationToken>())
             .Returns([]);
         _history.Describe(Arg.Any<IMessage>())
-            .Returns(new ChannelMessage(9, RequesterId, "Venom", false, "hello", DateTimeOffset.UtcNow));
+            .Returns(new ChannelMessage(9, RequesterId, "Venom", false, "hello", DateTimeOffset.UtcNow, []));
 
         _store.GetAsync(MemoryScope.User, RequesterId, Arg.Any<CancellationToken>())
             .Returns(new List<MemoryEntry> { Entry(MemoryScope.User, RequesterId, "Venom", UserSecret, isPrivate: true) });
@@ -51,7 +51,7 @@ public class MemoryVisibilityTests
     private static async Task<string> LiveContextAsync(ConversationBuilder builder, ulong? guildId)
     {
         var context = new MessageContext(RequesterId, "Venom", ChannelId: 500, GuildId: guildId);
-        var messages = await builder.BuildAsync(context, Substitute.For<IMessageChannel>(), Substitute.For<IMessage>());
+        var messages = await builder.BuildAddressedAsync(context, Substitute.For<IMessageChannel>(), Substitute.For<IMessage>());
 
         return messages.First(m => m.Role == ChatRole.System && m.Text!.Contains("Live context")).Text!;
     }
@@ -85,7 +85,7 @@ public class MemoryVisibilityTests
     public async Task StableSystemPromptIsSeparateFromLiveContext()
     {
         // Prompt caching depends on the large prompt staying byte-identical across calls.
-        var messages = await Create().BuildAsync(
+        var messages = await Create().BuildAddressedAsync(
             new MessageContext(RequesterId, "Venom", 500, GuildId),
             Substitute.For<IMessageChannel>(),
             Substitute.For<IMessage>());

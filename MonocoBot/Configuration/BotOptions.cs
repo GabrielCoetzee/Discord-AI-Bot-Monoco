@@ -23,4 +23,10 @@ public class BotOptions
 
     public int MaxOutboundMessagesPerHour { get; set; } = 10;
     public int MaxScheduledMessagesPerUser { get; set; } = 10;
+
+    public bool AmbientParticipationEnabled { get; set; } = true;
+    public int AmbientCooldownMinutes { get; set; } = 10;
+    public int AmbientMessagesBeforeSpeaking { get; set; } = 4;
+    public int MaxAmbientRepliesPerHour { get; set; } = 20;
+    public List<ulong> AmbientDeniedChannelIds { get; set; } = [];
 }

@@ -5,4 +5,6 @@ namespace MonocoBot.Services;
 public interface IChatOptionsFactory
 {
     ChatOptions Create();
+
+    ChatOptions CreateAmbient();
 }
