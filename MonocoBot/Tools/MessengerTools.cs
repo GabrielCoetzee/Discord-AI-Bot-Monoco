@@ -26,7 +26,8 @@ public class MessengerTools
         => await _messenger.SendDirectMessageAsync(_contextAccessor.Require(), userId, message);
 
     [Description("Posts a message into a server channel on behalf of the person speaking to you. " +
-        "The message always states who asked for it, and it is refused if they could not speak in that channel themselves.")]
+        "The message always states who asked for it, and it is refused if they could not speak in that channel themselves. " +
+        "Use FindChannel first if you do not have the channel ID.")]
     public async Task<string> SendChannelMessage(
         [Description("The Discord channel ID to post in")] ulong channelId,
         [Description("The message to post, written in your own voice")] string message)

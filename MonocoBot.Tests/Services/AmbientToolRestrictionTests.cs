@@ -9,15 +9,21 @@ using NSubstitute;
 namespace MonocoBot.Tests.Services;
 
 /// <summary>
-/// Every tool withheld on an unprompted turn acts in a person's name: the outbound guardrails
+/// Most tools withheld on an unprompted turn act in a person's name: the outbound guardrails
 /// attribute a send to whoever happened to speak last and spend their hourly budget, Forget
 /// destroys memories, and Remember keeps something nobody agreed to have kept. On a turn nobody
 /// asked for, that person asked for nothing.
 /// </summary>
+/// <remarks>
+/// FindChannel is withheld for a different reason and belongs in the list all the same: it acts
+/// in nobody's name, but it lists channels filtered by the permissions of whoever merely spoke
+/// last, which on a turn nobody asked for invites naming a channel others present cannot see.
+/// It is also refused inside the tool itself, so neither enforcement stands alone.
+/// </remarks>
 public class AmbientToolRestrictionTests
 {
     private static readonly string[] RequireBeingAsked =
-        ["SendDirectMessage", "SendChannelMessage", "ScheduleMessage", "Remember", "Forget"];
+        ["SendDirectMessage", "SendChannelMessage", "ScheduleMessage", "Remember", "Forget", "FindChannel"];
 
     private static AiToolRegistry Registry()
         => new(
@@ -36,6 +42,7 @@ public class AmbientToolRestrictionTests
                 Substitute.For<IUserResolver>()),
             new DirectoryTools(
                 Substitute.For<IUserResolver>(),
+                Substitute.For<IChannelResolver>(),
                 Substitute.For<IMessageContextAccessor>()),
             new MessengerTools(
                 Substitute.For<IOutboundMessenger>(),

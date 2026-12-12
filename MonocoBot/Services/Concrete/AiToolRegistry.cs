@@ -33,7 +33,14 @@ public class AiToolRegistry : IAiToolRegistry
             AIFunctionFactory.Create(messengerTools.SendChannelMessage),
             AIFunctionFactory.Create(messengerTools.ScheduleMessage),
             AIFunctionFactory.Create(memoryTools.Remember),
-            AIFunctionFactory.Create(memoryTools.Forget)
+            AIFunctionFactory.Create(memoryTools.Forget),
+
+            // Withheld for a different reason than the rest: FindChannel acts in nobody's name.
+            // It lists channels filtered by the permissions of whoever merely spoke last, so on a
+            // turn nobody asked for it invites naming a channel aloud that others present cannot
+            // see. That it also has no send tool to feed is not the reason — it returns channel
+            // links, which can be written into a reply with no send tool at all.
+            AIFunctionFactory.Create(directoryTools.FindChannel)
         };
 
         _tools =
