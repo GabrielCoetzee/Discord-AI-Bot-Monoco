@@ -7,4 +7,5 @@ public record ScheduledMessage(
     ScheduledTarget Target,
     ulong TargetId,
     string Message,
-    DateTimeOffset DueAtUtc);
+    DateTimeOffset DueAtUtc,
+    ulong? AddressUserId = null);

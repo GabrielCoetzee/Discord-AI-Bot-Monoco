@@ -30,15 +30,20 @@ public class MessengerTools
         "Use FindChannel first if you do not have the channel ID.")]
     public async Task<string> SendChannelMessage(
         [Description("The Discord channel ID to post in")] ulong channelId,
-        [Description("The message to post, written in your own voice")] string message)
-        => await _messenger.SendChannelMessageAsync(_contextAccessor.Require(), channelId, message);
+        [Description("The message to post, written in your own voice")] string message,
+        [Description("The Discord user ID of the person this message is aimed at, so that they are actually notified. " +
+            "Supply it whenever the errand names someone; use FindUser to look them up. " +
+            "Leave it empty only when the message is genuinely for the room at large.")] ulong? addressUserId = null)
+        => await _messenger.SendChannelMessageAsync(_contextAccessor.Require(), channelId, message, addressUserId);
 
     [Description("Schedules a message for later delivery — a reminder, a nudge, a summons at an appointed hour. " +
         "Delivers into the current channel unless a recipient is named.")]
     public async Task<string> ScheduleMessage(
         [Description("When to deliver it, as an ISO-8601 UTC timestamp such as 2026-12-12T18:30:00Z. Compute this from the current time given in your context.")] string whenUtc,
         [Description("The message to deliver, written in your own voice")] string message,
-        [Description("Optional display name of a companion to deliver it to privately; leave empty to deliver it in this channel")] string? toUser = null)
+        [Description("Optional display name of a companion to deliver it to privately; leave empty to deliver it in this channel")] string? toUser = null,
+        [Description("The Discord user ID of the person this message is aimed at, so that they are actually notified when it arrives in a channel. " +
+            "Supply it whenever the errand names someone; use FindUser to look them up.")] ulong? addressUserId = null)
     {
         // Parsed as invariant and assumed UTC: the default parse honours the host culture and
         // timezone, so a timestamp without a trailing Z would shift by the server's offset and
@@ -62,7 +67,7 @@ public class MessengerTools
 
         try
         {
-            return await _messenger.ScheduleAsync(_contextAccessor.Require(), toUser, message, dueAt);
+            return await _messenger.ScheduleAsync(_contextAccessor.Require(), toUser, message, dueAt, addressUserId);
         }
         catch (InvalidOperationException ex)
         {
