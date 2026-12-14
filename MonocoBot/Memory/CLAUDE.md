@@ -15,6 +15,7 @@ Two scopes, and one invariant worth protecting:
   - *Write side* — `MemoryTools.Remember` sets `IsPrivate: !storeToGuild && context.IsDirectMessage`, so a private fact can only ever land in User scope.
   - *Read side* — `ConversationBuilder.LoadMemoriesAsync` applies one visibility rule across **every** scope, and `MemoryTools` filters `IsPrivate` on the user, guild, and delete paths. Do not special-case guild scope as "always public" and skip the filter; the read-side check must hold on its own, without relying on how the data got there.
   - *Delete side* — `Forget` only matches private entries inside a DM. In a public channel the reported count would itself confirm that a privately-told fact exists.
+    The forget command (`clear`, `reset`, `forget me`) is the other way in, and it deletes every user-scope fact, private ones included, because that is what was asked. So its reply is what is guarded: outside a DM, `ForgetConfirmation` names no count and reads the same whether anything was removed, since either would tell the channel how much was said in private. It used to post the count wherever the command was typed.
 - `Recall` on another user hard-codes `includePrivate: false` and never returns their private facts.
 
 `MemoryVisibilityTests` guards this by feeding the read path a private *guild-scope* entry that the write path would never produce. Keep it — it is what distinguishes an enforced invariant from an accidental one.
@@ -29,4 +30,4 @@ Oldest facts are evicted per subject past `MaxMemoriesPerSubject`. `MemoryWriteR
 
 ### Testing
 
-Tests cover MemoryTools and ConversationBuilder (scoping and the DM-privacy invariant).
+Tests cover MemoryTools and ConversationBuilder (scoping and the DM-privacy invariant), and ForgetConfirmation (the forget command's reply gives a count only in a DM).

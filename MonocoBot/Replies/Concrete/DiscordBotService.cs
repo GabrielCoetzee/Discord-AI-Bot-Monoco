@@ -254,7 +254,7 @@ public class DiscordBotService : IHostedService
             var removed = await _memoryStore.ClearAsync(MemoryScope.User, context.RequesterId);
 
             await message.Channel.SendMessageAsync(
-                $"\U0001f9f9 Struck {removed} memory(ies) of you from my mind. The channel's own record remains, as it always will.",
+                ForgetConfirmation.Describe(removed, context.IsDirectMessage),
                 messageReference: new MessageReference(message.Id));
         }
         catch (Exception ex)
