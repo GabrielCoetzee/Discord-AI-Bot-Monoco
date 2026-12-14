@@ -1,8 +1,8 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using MonocoBot.Ai;
-using MonocoBot.Replies;
 using MonocoBot.Tests.Support;
+using MonocoBot.Turns;
 
 namespace MonocoBot.Tests.Ai;
 

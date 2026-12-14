@@ -1,6 +1,6 @@
 using MonocoBot.Guilds;
 using MonocoBot.Memory;
-using MonocoBot.Replies;
+using MonocoBot.Turns;
 using NSubstitute;
 
 namespace MonocoBot.Tests.Memory;

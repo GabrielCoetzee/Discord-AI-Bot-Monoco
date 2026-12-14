@@ -12,6 +12,7 @@ using MonocoBot.Mentions;
 using MonocoBot.Participation;
 using MonocoBot.Replies;
 using MonocoBot.Time;
+using MonocoBot.Turns;
 using NSubstitute;
 
 namespace MonocoBot.Tests;
@@ -85,6 +86,7 @@ public class ServiceRegistrationTests
 
         services
             .AddReplies()
+            .AddTurns()
             .AddConversation()
             .AddParticipation()
             .AddAi()

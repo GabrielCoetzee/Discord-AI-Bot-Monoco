@@ -1,4 +1,4 @@
-namespace MonocoBot.Replies;
+namespace MonocoBot.Turns;
 
 public record MessageContext(
     ulong RequesterId,

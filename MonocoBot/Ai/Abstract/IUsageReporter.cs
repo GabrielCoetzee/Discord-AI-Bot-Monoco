@@ -1,5 +1,5 @@
 using Microsoft.Extensions.AI;
-using MonocoBot.Replies;
+using MonocoBot.Turns;
 
 namespace MonocoBot.Ai;
 

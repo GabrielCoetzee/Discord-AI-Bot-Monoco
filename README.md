@@ -210,7 +210,7 @@ Set configuration via environment variables prefixed with `Bot__` (double unders
 
 ## Project Structure
 
-The code is organised by feature. Each folder under `MonocoBot/` (`Replies`, `Conversation`, `Participation`, `Ai`, `Mentions`, `Errands`, `Memory`, `Guilds`, `Time`, `Storage`, `Lookups`) holds one capability's interfaces, implementations and models, and its AI tool if it has one, and `MonocoBot.Tests/` mirrors the same folders.
+The code is organised by feature. Each folder under `MonocoBot/` (`Replies`, `Turns`, `Conversation`, `Participation`, `Ai`, `Mentions`, `Errands`, `Memory`, `Guilds`, `Time`, `Storage`, `Lookups`) holds one capability's interfaces, implementations and models, and its AI tool if it has one, and `MonocoBot.Tests/` mirrors the same folders.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) says where to start reading, what each feature owns, and the rules that span features.
 

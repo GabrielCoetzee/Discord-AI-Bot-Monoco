@@ -1,4 +1,4 @@
-namespace MonocoBot.Replies;
+namespace MonocoBot.Turns;
 
 /// <summary>
 /// Why a reply was produced. Recorded against token usage so the cost of unprompted participation

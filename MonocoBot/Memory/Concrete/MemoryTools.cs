@@ -1,6 +1,6 @@
 using System.ComponentModel;
 using MonocoBot.Guilds;
-using MonocoBot.Replies;
+using MonocoBot.Turns;
 
 namespace MonocoBot.Memory;
 

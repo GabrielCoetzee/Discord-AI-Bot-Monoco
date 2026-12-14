@@ -9,6 +9,7 @@ using MonocoBot.Configuration;
 using MonocoBot.Conversation;
 using MonocoBot.Memory;
 using MonocoBot.Participation;
+using MonocoBot.Turns;
 
 namespace MonocoBot.Replies;
 

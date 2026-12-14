@@ -28,7 +28,8 @@ Go To Definition on an injected service lands on its interface in the feature's 
 
 | Folder | What it owns | Start with |
 |---|---|---|
-| `Replies/` | How a message becomes an answer: the inbound pipeline, the turn's context, sending the reply | `DiscordBotService` |
+| `Replies/` | How a message becomes an answer: the inbound pipeline and sending the reply | `DiscordBotService` |
+| `Turns/` | Who a turn is for and what started it: requester, channel, server, whether anyone asked | `MessageContextAccessor` |
 | `Conversation/` | What the model is shown: system prompt, live context, channel history, image attachments | `ConversationBuilder` |
 | `Participation/` | Whether to speak: deciding a message was addressed to the bot, and the gate on unprompted replies | `BotAddressDetector`, `AmbientParticipationGate` |
 | `Ai/` | The chat client, per-request options, the tool registry, token-usage logging | `AiToolRegistry`, `ChatOptionsFactory` |
@@ -40,7 +41,7 @@ Go To Definition on an injected service lands on its interface in the feature's 
 | `Storage/` | The blob-backed JSON document store, with optimistic concurrency | `BlobJsonDocumentStore` |
 | `Lookups/` | Web search, Steam prices and weather | `WebSearchTools`, `SteamTools`, `WeatherTools` |
 
-Each folder holds `Abstract/` (interfaces), `Concrete/` (implementations, the feature's AI tool and its `AddX` registration) and `Models/` (records and other data types), whichever it needs, all in one namespace: `MonocoBot.<Feature>`. `MonocoBot.Tests` mirrors the folders, without the subfolders.
+Each folder holds `Abstract/` (interfaces), `Concrete/` (implementations, the feature's AI tool and its `AddX` registration) and `Models/` (records and other data types), whichever it needs, all in one namespace: `MonocoBot.<Feature>`. `MonocoBot.Tests` mirrors the folders, without the subfolders. `Turns/` is a leaf: seven features read the turn's context, so it imports none of them.
 
 Outside the features: `Configuration/BotOptions.cs` holds the settings; `Constants.cs` holds Discord's 2000-character limit, the user agents and the silence sentinel (`[silence]`); `Resources/system-prompt.txt` is the persona prompt, copied to the output directory at build time.
 
@@ -53,7 +54,7 @@ All but the last are enforced in code, and most are pinned by tests; the last is
 - **Ordinary replies suppress group pings too**, in `DiscordMessageSender`, which must therefore set `MentionRepliedUser = true` explicitly. (`Replies/`)
 - **Facts learned in a DM never surface in a public channel.** Enforced separately on write (`MemoryTools.Remember`), read (`ConversationBuilder.LoadMemoriesAsync` across every scope, and `Recall`) and delete (`Forget`), and each side must hold on its own. (`Memory/`)
 - **An unprompted turn acts in nobody's name.** It gets no tool that sends, schedules, remembers, forgets or lists channels, and no shared-server list in its live context; `Remember` and `FindChannel` also refuse on `MessageContext.IsUnprompted` themselves. No test pins that `DiscordBotService` passes the ambient tool set. (`Ai/`; also `Memory/`, `Guilds/`, `Conversation/`, `Participation/`)
-- **Tools take the requester from `MessageContextAccessor`, never from a model-supplied argument**, so prompt injection cannot spoof who is asking. (`Replies/`)
+- **Tools take the requester from `MessageContextAccessor`, never from a model-supplied argument**, so prompt injection cannot spoof who is asking. (`Turns/`)
 - **Every clock the model reads is in `Bot:TimeZone`, not UTC**: the live context, transcript stamps, the system prompt's description of them, `ReadChannelHistory`, and the scheduling confirmation. Change one and all of them must change. (`Time/`)
 - **`reasoning_effort` reaches the provider only through `ChatOptions.RawRepresentationFactory`.** Set through `AdditionalProperties` it is silently dropped, and `ReasoningEffortWireTests` is the only thing that would notice. (`Ai/`)
 - **`IJsonDocumentStore.MutateAsync` may run its callback more than once**, so a callback resets any state it captures at entry. (`Storage/`)

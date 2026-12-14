@@ -1,5 +1,5 @@
 using MonocoBot.Errands;
-using MonocoBot.Replies;
+using MonocoBot.Turns;
 using NSubstitute;
 
 using MonocoBot.Tests.Support;

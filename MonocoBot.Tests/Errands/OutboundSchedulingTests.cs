@@ -4,7 +4,7 @@ using MonocoBot.Configuration;
 using MonocoBot.Errands;
 using MonocoBot.Guilds;
 using MonocoBot.Mentions;
-using MonocoBot.Replies;
+using MonocoBot.Turns;
 using NSubstitute;
 
 using MonocoBot.Tests.Support;

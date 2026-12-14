@@ -11,6 +11,7 @@ using MonocoBot.Mentions;
 using MonocoBot.Participation;
 using MonocoBot.Replies;
 using MonocoBot.Time;
+using MonocoBot.Turns;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddUserSecrets<Program>();
@@ -34,6 +35,7 @@ builder.Services.AddSingleton(_ => new DiscordSocketClient(new DiscordSocketConf
 
 builder.Services
     .AddReplies()
+    .AddTurns()
     .AddConversation()
     .AddParticipation()
     .AddAi()

@@ -8,8 +8,8 @@ using MonocoBot.Errands;
 using MonocoBot.Guilds;
 using MonocoBot.Lookups;
 using MonocoBot.Memory;
-using MonocoBot.Replies;
 using MonocoBot.Time;
+using MonocoBot.Turns;
 using NSubstitute;
 
 using MonocoBot.Tests.Support;

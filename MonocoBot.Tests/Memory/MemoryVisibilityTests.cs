@@ -6,8 +6,8 @@ using MonocoBot.Configuration;
 using MonocoBot.Conversation;
 using MonocoBot.Guilds;
 using MonocoBot.Memory;
-using MonocoBot.Replies;
 using MonocoBot.Tests.Support;
+using MonocoBot.Turns;
 using NSubstitute;
 
 namespace MonocoBot.Tests.Memory;

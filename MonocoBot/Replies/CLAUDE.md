@@ -1,10 +1,8 @@
 # Replies
 
-How a Discord message becomes an answer: the inbound pipeline, the turn's context, and sending the reply. Rules that span features are in `ARCHITECTURE.md` at the repo root.
+How a Discord message becomes an answer: the inbound pipeline and sending the reply. The turn's context it sets for the tools is in `Turns/CLAUDE.md`. Rules that span features are in `ARCHITECTURE.md` at the repo root.
 
 - **DiscordBotService** — Main hosted service. Handles Discord events and orchestrates message processing.
-- **MessageContextAccessor** (`IMessageContextAccessor`) — `AsyncLocal`-backed ambient `MessageContext` (requester, channel, guild) that flows into tool invocations. Tools read the requester from here rather than from an AI-supplied parameter, so prompt injection cannot spoof who is asking.
-- `MessageContext.IsUnprompted` marks a turn nobody asked for; tools read it to avoid acting in the name of whoever merely spoke last.
 - **MessageSplitter** — Static utility that splits messages exceeding Discord's 2000-char limit on newline boundaries.
 - **DiscordMessageSender** (`IMessageSender`) — Sends AI responses back to Discord, splitting as needed.
 
