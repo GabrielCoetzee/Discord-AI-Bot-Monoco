@@ -71,7 +71,7 @@ Blob-backed persistence is optional. With `StorageConnectionString` empty the bo
 
 `MonocoBot.Tests/` — xUnit tests with NSubstitute for mocks and Flurl.Http test fixtures for HTTP mocking.
 
-Tests mirror the feature folders, and each feature's CLAUDE.md says what its tests cover. `ServiceRegistrationTests`, at the root of the test project, builds the container from every feature's `AddX` method and resolves every registration, the hosted services included, with storage configured and without. It is the only check on the wiring before the bot starts, though it cannot see a feature left out of `Program.cs` itself.
+Tests mirror the feature folders, and each feature's CLAUDE.md says what its tests cover. `ServiceRegistrationTests`, at the root of the test project, builds the container from every feature's `AddX` method and resolves every registration, the hosted services included, with storage configured and without. Only `ISystemPromptProvider` is substituted, because `SystemPromptProviderTests` rewrites the prompt file it reads. It is the only check on the wiring before the bot starts, though it cannot see a feature left out of `Program.cs` itself.
 
 Classes that take the concrete `DiscordSocketClient` — `DiscordBotService`, `ConversationTools`, `DiscordChannelHistoryProvider` — have no behavioural coverage, and what that leaves unpinned in `DiscordBotService` is listed in `MonocoBot/Replies/CLAUDE.md`. New code reads Discord through an interface such as `IGuildDirectory` or `IDiscordGateway` instead, and keeps decisions out of `DiscordBotService`.
 
