@@ -1,5 +1,4 @@
-using MonocoBot.Models;
-using MonocoBot.Services;
+using MonocoBot.Conversation;
 
 namespace MonocoBot.Tests.Support;
 

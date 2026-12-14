@@ -210,35 +210,9 @@ Set configuration via environment variables prefixed with `Bot__` (double unders
 
 ## Project Structure
 
-```
-MonocoBot/
-├── Configuration/
-│   └── BotOptions.cs            # Strongly-typed configuration model
-├── Models/                      # Domain records and external API DTOs
-├── Resources/
-│   └── system-prompt.txt        # Monoco's personality prompt
-├── Services/
-│   ├── Abstract/                # Interfaces only
-│   └── Concrete/                # Implementations
-│       ├── DiscordBotService.cs           # Hosted service — Discord events, orchestration
-│       ├── ConversationBuilder.cs         # Prompt assembly (stable prefix + live context + history)
-│       ├── DiscordChannelHistoryProvider.cs  # Live conversation context from Discord
-│       ├── BlobMemoryStore.cs             # Long-term memory (ETag optimistic concurrency)
-│       ├── DiscordOutboundMessenger.cs    # Proactive sends + all guardrails
-│       └── ScheduledMessageDispatcher.cs  # Reminder delivery loop
-├── Tools/
-│   ├── ConversationTools.cs     # Deep-dig channel history
-│   ├── DateTimeTools.cs         # Timezone conversion
-│   ├── DirectoryTools.cs        # Name → user ID lookup
-│   ├── MemoryTools.cs           # Remember / Recall / Forget
-│   ├── MessengerTools.cs        # DM, channel post, scheduled message
-│   ├── SteamTools.cs            # Steam store pricing
-│   ├── WeatherTools.cs          # Current weather and forecasts
-│   └── WebSearchTools.cs        # DuckDuckGo search and web page reader
-├── appsettings.json             # Default configuration
-├── Program.cs                   # Host builder, DI setup, AI provider selection
-└── MonocoBot.csproj             # Project file (.NET 10)
-```
+The code is organised by feature. Each folder under `MonocoBot/` (`Replies`, `Conversation`, `Participation`, `Ai`, `Mentions`, `Errands`, `Memory`, `Guilds`, `Time`, `Storage`, `Lookups`) holds one capability's interfaces, implementations and models, and its AI tool if it has one, and `MonocoBot.Tests/` mirrors the same folders.
+
+[ARCHITECTURE.md](ARCHITECTURE.md) says where to start reading, what each feature owns, and the rules that span features.
 
 ## License
 

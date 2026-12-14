@@ -1,0 +1,40 @@
+# Participation
+
+Whether the bot speaks: deciding a message was addressed to it, and the gate that bounds unprompted replies. Rules that span features are in `ARCHITECTURE.md` at the repo root.
+
+- **BotAddressDetector** (`IBotAddressDetector`) — Answers whether a message was aimed at the bot: an @mention, a DM, a reply to something it said, or its configured name spoken plainly. Takes `IUserMessage` rather than `IMessage`, because `ReferencedMessage` lives there.
+  **A reply counts however the ping toggle was set.** Discord only adds the replied-to author to `MentionedUserIds` when the sender left the toggle alone, but that toggle chooses whether a notification is sent, not who is being spoken to. With it off, a direct reply to the bot fell through to the ambient gate, where the message threshold usually swallowed it. That Discord inlines `referenced_message` on MESSAGE_CREATE is reasoned from the API, not verified — confirm with a real ping-off reply. The name match uses explicit lookarounds rather than `\b`, because a configured name may begin or end with a non-word character.
+  **The message is reduced to the parts that are speech before the name is looked for.** Fenced blocks go first, then each token is trimmed of wrapping decoration (`_ * ~ " ' ( ) [ ] { } ! ? , ; .`) and dropped if it is `<…>` markup, a `:shortcode:`, or contains a backtick, a leading slash or backslash, an internal colon, an embedded `@`, an underscore *between* word characters, a dot between word characters, or a slash alongside a dot. Matching raw text made a CI link, a log path, `MONOCO_API_KEY`, `monoco:latest` and a custom emoji each read as addressed — a full-tool reply that skips the gate. Trimming decoration first is what keeps `_Monoco_`, `**Monoco**` and `<:monoco:12345>!` correct; an ends-with test alone was defeated by one trailing character. `Hey Monoco.`, `Monoco: what's the weather`, `Monoco-style`, `Monoco/Esquie` and `well...Monoco` all still reach it.
+  Both the underscore and slash rules are deliberately narrow. Rejecting *any* underscore threw away `_Monoco_: what now`, because trimming only strips the extreme ends and one trailing character leaves the emphasis marker in place; and testing the slash rule for a colon cost `Monoco/Esquie: who wins` while catching no URL, since an interior colon is already refused earlier.
+  **Known misses, accepted:** a full stop with no space after it (`Monoco.what`) and an interior colon (`Monoco:D`) read as a hostname and a tag. Every rule tried for them reintroduced worse false positives.
+  **Known false positives, accepted:** an *unfenced* paste — a log line, JSON, a diff — that merely contains the name reads as speech, because it is speech-shaped. Only a fence protects it. That is inherent to "name spoken plainly means addressed", which is the behaviour that was asked for.
+  **A configured name the stripper would itself remove disables name matching and warns** — `Monoco_Bot`, `Monoco.ai`. Silently never matching is the same failure the blank-name guard exists to prevent.
+  **A blank `Bot:Name` disables name matching and logs a warning.** `Regex.Escape("")` is `""`, leaving a pattern of nothing but lookarounds that matches the empty string between almost any two characters — unguarded, `"ok."` and `"hey, you"` both read as addressed. Unreachable by name is the safe failure; reachable by everything is not.
+- **AmbientParticipationGate** (`IAmbientParticipationGate`) — The cheap in-process decision about whether an unprompted turn is worth paying for; nothing in it calls the model. See **Unprompted participation** below.
+- **SilenceDetector** — Static utility reading the one answer an unprompted turn may give instead of speaking. The sentinel must be the whole trimmed answer; a reply that merely *contains* it is still sent, so a leak shows up as a visible oddity rather than silently swallowing a real remark.
+- **SlidingWindow** — Permits per rolling window, used for the global ambient ceiling. A limit of `0` disables the activity and refuses without inspecting the window. `Refund` hands back the most recent permit, for an action authorised that then did not happen.
+- **ParticipationChannel** — Static utility collapsing a thread onto its parent channel id. A thread carries its own id, so without this the denylist — the only off switch ambient mode has — silently fails to cover threads, and each thread earns its own quiet period. Only `SocketThreadChannel` exposes a parent (`IThreadChannel` has no such member in Discord.Net 3.19 and cannot be substituted), so that branch is reasoned from the API, not covered by a test. Verify against a real thread.
+
+### Unprompted participation
+
+The bot answers three kinds of message, decided in `DiscordBotService.OnMessageReceivedAsync`:
+
+- **Addressed** — an @mention, a DM, a reply to something it said, or its name spoken plainly (`IBotAddressDetector`). Always answered, full tool set, reply threaded to the triggering message, no cooldown.
+- **Ambient** — nobody addressed it. `IAmbientParticipationGate` decides in-process whether to pay for an opinion at all; the model may then decline.
+- Everything else is still counted as channel activity, which is what eventually opens the gate.
+
+The gate is the only bound on unprompted replies, because ambient mode is **on everywhere by default** and limited by a denylist rather than an allowlist. It requires all of: the feature enabled, the channel not denied, `AmbientMessagesBeforeSpeaking` messages since the bot last spoke or last considered speaking, `AmbientCooldownMinutes` elapsed, and a permit from a single hourly ceiling shared across every channel and server.
+
+- **The hourly permit is spent when the gate opens, not when a message is sent.** The cost being bounded is the inference; a turn the model declines was still paid for. The cheap per-channel rules are checked *first* so a refusal by them never spends a permit — otherwise quiet channels would drain the budget before a busy one reached its threshold. `AmbientParticipationGateTests` pins that ordering.
+- **Participation is keyed on the parent channel, via `ParticipationChannel.IdOf`.** See above: threads would otherwise escape the denylist.
+- **Considering counts as speaking for cooldown purposes.** Both `TryOpen` and `NoteSpoke` restart the quiet period and reset the counter. Were a declined turn to leave the counter alone, every subsequent message in that channel would re-evaluate and burn the hourly budget in seconds.
+- **An addressed reply resets the counter, so the bot is silent for `AmbientMessagesBeforeSpeaking` messages after every conversation.** Working as designed, and worth knowing before it is reported as a bug: in a quiet two- or three-person server, four messages can take hours, so inviting something ("show me your favourite") and then ignoring it is the expected shape. The dial is a runtime setting (`Bot__AmbientMessagesBeforeSpeaking`), so tune it in App Service rather than in code. The targeted fix for the common case is elsewhere — a reply to the bot is now an addressed turn and skips the gate entirely.
+- Gate state is in memory by design. A restart forgets the quiet periods, which at worst lets the bot speak once sooner.
+- Entries in the per-channel dictionary are deliberately never removed: locking on them is only safe because `GetOrAdd` always returns the same instance.
+- The model declines by answering with exactly `Constants.SilenceSentinel`. An empty answer counts as silence too — nothing is owed on a turn nobody asked for.
+
+Where these rules are carried out in other features, the reasoning sits with that code: the permit refund, where `NoteSpoke` is called and the silent ambient failure in `Replies/CLAUDE.md`; the withheld tools in `Ai/CLAUDE.md`; `Remember` in `Memory/CLAUDE.md`; `FindChannel` in `Guilds/CLAUDE.md`; the withheld shared-server section in `Conversation/CLAUDE.md`.
+
+### Testing
+
+Tests cover BotAddressDetector (name matching and its false positives), AmbientParticipationGate (threshold, denylist, shared ceiling, budget ordering), SilenceDetector and ParticipationChannel.
