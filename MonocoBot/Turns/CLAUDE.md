@@ -6,8 +6,10 @@ Who a turn is for and what started it: the requester, channel and server, whethe
 - `MessageContext.IsUnprompted` marks a turn nobody asked for; tools read it to avoid acting in the name of whoever merely spoke last.
 - **ReplyTrigger** — Why a reply was produced, recorded against token usage so the cost of unprompted participation can be told apart from the cost of answering someone.
 
-**This folder depends on no other feature, and must stay that way.** It was split out of `Replies/` because seven features read the turn's context while `Replies/` reads four of those back, which made each of them a two-way namespace dependency. Anything imported here would bring that back.
+**This folder depends on no other feature, and must stay that way.** It was split out of `Replies/` because seven features read the turn's context while `Replies/` reads four of those back, which made each of them a two-way namespace dependency. Importing any of those seven would bring a cycle back.
+
+**The context lives in a static `AsyncLocal`**, as in ASP.NET Core's `HttpContextAccessor`. `DiscordBotService` sets it through its own instance and every tool reads it through theirs, so an instance field was correct only while the accessor stayed a singleton, and nothing enforced that: registered as transient, every tool's `Require()` would throw and `GuildMentionRewriter` would quietly stop turning `@Name` into mentions. The static field makes the lifetime irrelevant.
 
 ### Testing
 
-No tests of its own. The rules that read the context are pinned where they are enforced, against a substituted `IMessageContextAccessor`.
+`MessageContextAccessorTests` pins that every instance reads the same context. The rules that read it are pinned where they are enforced.
