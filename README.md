@@ -72,7 +72,7 @@ The bot reads settings from `appsettings.json` and supports [.NET User Secrets](
 | `MaxChannelHistoryFetch` | Ceiling on the deep-dig history tool (default: `100`). |
 | `StorageConnectionString` | Azure Storage connection string for memory and reminders. Both are disabled without it. |
 | `StorageContainerName` | Blob container name (default: `monoco`). |
-| `MaxMemoriesPerSubject` | Facts kept per subject before the oldest is evicted (default: `30`). |
+| `MaxMemoriesPerSubject` | Facts kept per subject before the oldest is evicted, counted apart for public facts and those told in a DM (default: `30`). |
 | `MaxOutboundMessagesPerHour` | Per-person cap on proactive DMs and channel posts (default: `10`). |
 | `MaxScheduledMessagesPerUser` | Per-person cap on pending reminders (default: `10`). |
 

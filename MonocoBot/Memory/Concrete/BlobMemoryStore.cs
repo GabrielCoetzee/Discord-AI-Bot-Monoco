@@ -33,8 +33,7 @@ public class BlobMemoryStore : IMemoryStore
             evicted = null;
 
             var duplicate = document.Entries.FirstOrDefault(e =>
-                e.Scope == entry.Scope &&
-                e.ScopeId == entry.ScopeId &&
+                CanSee(entry, e) &&
                 string.Equals(e.Fact, entry.Fact, StringComparison.OrdinalIgnoreCase));
 
             if (duplicate is not null)
@@ -43,17 +42,15 @@ public class BlobMemoryStore : IMemoryStore
             document.Entries.Add(entry);
             stored = true;
 
-            var forSubject = document.Entries
-                .Where(e => e.Scope == entry.Scope
-                         && e.ScopeId == entry.ScopeId
-                         && string.Equals(e.Subject, entry.Subject, StringComparison.OrdinalIgnoreCase))
+            var sharingItsCap = document.Entries
+                .Where(e => SharesACap(entry, e))
                 .OrderBy(e => e.RecordedAt)
                 .ToList();
 
-            if (forSubject.Count <= _maxPerSubject)
+            if (sharingItsCap.Count <= _maxPerSubject)
                 return true;
 
-            var oldest = forSubject[0];
+            var oldest = sharingItsCap[0];
             document.Entries.Remove(oldest);
             evicted = oldest.Fact;
 
@@ -104,4 +101,23 @@ public class BlobMemoryStore : IMemoryStore
 
         return removed;
     }
+
+    /// <summary>
+    /// A write matches only what a read in the same place would show: every fact in the scope in a DM, only the
+    /// public ones anywhere else. A write is private exactly when it was made in a DM.
+    /// </summary>
+    private static bool CanSee(MemoryEntry write, MemoryEntry candidate)
+        => candidate.Scope == write.Scope
+        && candidate.ScopeId == write.ScopeId
+        && (write.IsPrivate || !candidate.IsPrivate);
+
+    /// <summary>
+    /// Public and private facts about a subject are capped apart, so a public write never evicts a private fact and
+    /// reports its text to the channel, and a DM write never removes a public fact the channel can see.
+    /// </summary>
+    private static bool SharesACap(MemoryEntry write, MemoryEntry candidate)
+        => candidate.Scope == write.Scope
+        && candidate.ScopeId == write.ScopeId
+        && candidate.IsPrivate == write.IsPrivate
+        && string.Equals(candidate.Subject, write.Subject, StringComparison.OrdinalIgnoreCase);
 }
