@@ -2,6 +2,7 @@ using MonocoBot.Guilds;
 using MonocoBot.Memory;
 using MonocoBot.Turns;
 using NSubstitute;
+using MonocoBot.Tests.Support;
 
 namespace MonocoBot.Tests.Memory;
 
@@ -21,7 +22,7 @@ public class MemoryToolsTests
         _store.AddAsync(Arg.Any<MemoryEntry>(), Arg.Any<CancellationToken>())
             .Returns(new MemoryWriteResult(true, null));
 
-        _tools = new MemoryTools(_store, _contextAccessor, _userResolver);
+        _tools = new MemoryTools(_store, _contextAccessor, _userResolver, new FixedTimeZone());
     }
 
     private void InDirectMessage() => _contextAccessor.Current = new MessageContext(RequesterId, "Venom", 500, null);
@@ -155,6 +156,26 @@ public class MemoryToolsTests
         Assert.Contains("is job hunting", result);
     }
 
+    /// <remarks>
+    /// Recorded in UTC and read in the bot's zone: a fact kept at 23:30 UTC was kept after midnight in
+    /// Johannesburg, and the UTC date put it a day early.
+    /// </remarks>
+    [Fact]
+    public async Task Recall_DatesEachFactInTheBotsZone()
+    {
+        InGuildChannel();
+        _store.GetAsync(MemoryScope.User, RequesterId, Arg.Any<CancellationToken>())
+            .Returns(new List<MemoryEntry>
+            {
+                Entry(RequesterId, "Venom", "plays Expedition 33", isPrivate: false)
+                    with { RecordedAt = new DateTimeOffset(2026, 12, 13, 23, 30, 0, TimeSpan.Zero) }
+            });
+
+        var result = await _tools.Recall("Venom");
+
+        Assert.Contains("(recorded 2026-12-14)", result);
+    }
+
     [Fact]
     public async Task Recall_SelfInGuildChannel_HidesOwnPrivateFacts()
     {
@@ -216,7 +237,7 @@ public class MemoryToolsTests
     public async Task Recall_UnconfiguredStore_ReportsFailureInsteadOfThrowing()
     {
         InGuildChannel();
-        var tools = new MemoryTools(new UnconfiguredMemoryStore(), _contextAccessor, _userResolver);
+        var tools = new MemoryTools(new UnconfiguredMemoryStore(), _contextAccessor, _userResolver, new FixedTimeZone());
 
         var result = await tools.Recall("Venom");
 
@@ -227,7 +248,7 @@ public class MemoryToolsTests
     public async Task Remember_UnconfiguredStore_ReportsFailureInsteadOfThrowing()
     {
         InGuildChannel();
-        var tools = new MemoryTools(new UnconfiguredMemoryStore(), _contextAccessor, _userResolver);
+        var tools = new MemoryTools(new UnconfiguredMemoryStore(), _contextAccessor, _userResolver, new FixedTimeZone());
 
         var result = await tools.Remember("Venom", "plays Counter-Strike 2");
 

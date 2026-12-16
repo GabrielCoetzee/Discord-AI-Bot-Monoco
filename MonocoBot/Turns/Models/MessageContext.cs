@@ -8,4 +8,8 @@ public record MessageContext(
     bool IsUnprompted = false)
 {
     public bool IsDirectMessage => GuildId is null;
+
+    public TurnLinks Links { get; } = new();
+
+    public TurnFollowUps FollowUps { get; } = new();
 }

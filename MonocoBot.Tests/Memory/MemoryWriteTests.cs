@@ -4,11 +4,12 @@ using MonocoBot.Storage;
 namespace MonocoBot.Tests.Memory;
 
 /// <summary>
-/// A write matches only what a read in the same place could show, and competes for room only with facts of its
-/// own kind. A public <c>Remember</c> used to match and evict facts told in a DM: the eviction handed the private
-/// fact's text to a public turn, and "Already remembered" confirmed in public something said only in private.
+/// A write matches only the same fact about the same subject that a read in the same place could show, and
+/// competes for room only with facts of its own kind about that subject. A public <c>Remember</c> used to match
+/// and evict facts told in a DM: the eviction handed the private fact's text to a public turn, and "Already
+/// remembered" confirmed in public something said only in private.
 /// </summary>
-public class MemoryWriteVisibilityTests
+public class MemoryWriteTests
 {
     private const ulong RequesterId = 1001;
     private const ulong OtherUserId = 2002;
@@ -131,6 +132,58 @@ public class MemoryWriteVisibilityTests
         Assert.True(result.Stored);
         Assert.Null(result.EvictedFact);
         Assert.Contains(elsewhere, _documents.Document.Entries);
+    }
+
+    /// <remarks>
+    /// The duplicate check once compared the fact alone, so "likes tea" said of one person was reported as
+    /// already remembered when said of another, and never stored.
+    /// </remarks>
+    [Fact]
+    public async Task TheSameFactAboutSomeoneElseIsStillStored()
+    {
+        _documents.Document.Entries.Add(Public("likes tea", daysAgo: 1) with { Subject = "Driftr" });
+
+        var result = await Store(maxPerSubject: 30).AddAsync(Public("likes tea"));
+
+        Assert.True(result.Stored);
+        Assert.Equal(2, _documents.Document.Entries.Count);
+    }
+
+    [Fact]
+    public async Task ADuplicateIsMatchedWhateverTheSubjectsCase()
+    {
+        _documents.Document.Entries.Add(Public("likes tea", daysAgo: 1) with { Subject = "venom" });
+
+        var result = await Store(maxPerSubject: 30).AddAsync(Public("likes tea"));
+
+        Assert.False(result.Stored);
+    }
+
+    [Fact]
+    public async Task TheCapCountsOnlyFactsAboutTheSameSubject()
+    {
+        _documents.Document.Entries.AddRange(
+        [
+            Public("first about Driftr", daysAgo: 3) with { Subject = "Driftr" },
+            Public("second about Driftr", daysAgo: 2) with { Subject = "Driftr" },
+            Public("about Venom", daysAgo: 1)
+        ]);
+
+        var result = await Store(maxPerSubject: 2).AddAsync(Public("more about Venom"));
+
+        Assert.Null(result.EvictedFact);
+        Assert.Equal(4, _documents.Document.Entries.Count);
+    }
+
+    [Fact]
+    public async Task TheCapMatchesSubjectsWhateverTheirCase()
+    {
+        _documents.Document.Entries.AddRange(
+            [Public("oldest", daysAgo: 2) with { Subject = "venom" }, Public("newer", daysAgo: 1) with { Subject = "VENOM" }]);
+
+        var result = await Store(maxPerSubject: 2).AddAsync(Public("newest"));
+
+        Assert.Equal("oldest", result.EvictedFact);
     }
 
     private BlobMemoryStore Store(int maxPerSubject) => new(_documents, maxPerSubject);

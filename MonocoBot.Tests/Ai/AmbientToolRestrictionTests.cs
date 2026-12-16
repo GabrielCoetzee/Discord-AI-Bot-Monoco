@@ -35,7 +35,7 @@ public class AmbientToolRestrictionTests
 
     private static AiToolRegistry Registry()
         => new(
-            new WebSearchTools(),
+            new WebSearchTools(Substitute.For<IMessageContextAccessor>()),
             new SteamTools(),
             new DateTimeTools(),
             new WeatherTools(),
@@ -48,7 +48,8 @@ public class AmbientToolRestrictionTests
             new MemoryTools(
                 Substitute.For<IMemoryStore>(),
                 Substitute.For<IMessageContextAccessor>(),
-                Substitute.For<IUserResolver>()),
+                Substitute.For<IUserResolver>(),
+                new FixedTimeZone()),
             new DirectoryTools(
                 Substitute.For<IUserResolver>(),
                 Substitute.For<IChannelResolver>(),

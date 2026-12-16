@@ -70,6 +70,24 @@ public class ServiceRegistrationTests
         Assert.IsType(scheduledMessageStore, provider.GetRequiredService<IScheduledMessageStore>());
     }
 
+    /// <remarks>
+    /// The messenger holds an errand where the forget command holds its question, and the requester's next
+    /// message answers both: a second instance would hold what no answer ever reaches.
+    /// </remarks>
+    [Fact]
+    public async Task WhatWaitsOnTheRequesterIsHeldInOnePlace()
+    {
+        using var provider = Build(RegisterEverything(""));
+        var context = new MessageContext(1001, "Venom", ChannelId: 600, GuildId: null);
+
+        provider.GetRequiredService<IPendingConfirmations>().Hold(context, "send", 100, () => Task.FromResult("Delivered."));
+
+        var reply = await provider.GetRequiredService<IAddressedCommands>().TryHandleAsync(context, 101, "send");
+
+        Assert.Same(provider.GetRequiredService<IPendingConfirmations>(), provider.GetRequiredService<IPendingConfirmations>());
+        Assert.Equal("Delivered.", reply.Text);
+    }
+
     private static ServiceCollection RegisterEverything(string storageConnectionString)
     {
         var services = new ServiceCollection();

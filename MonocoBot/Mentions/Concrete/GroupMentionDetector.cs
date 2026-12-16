@@ -25,6 +25,6 @@ public static partial class GroupMentionDetector
     /// </summary>
     public static string SuppressionNotice(string? message)
         => ContainsGroupMention(message)
-            ? " Note: it named @everyone, @here or a role. Those notify nobody — they arrived as plain text. Say so rather than letting anyone believe a summons went out."
+            ? " Note: it names @everyone, @here or a role. Those notify nobody: they go as plain text. Say so rather than letting anyone believe a summons went out."
             : "";
 }

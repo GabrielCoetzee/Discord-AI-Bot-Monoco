@@ -22,6 +22,7 @@ public class SteamTools
 
             var searchDoc = await $"{SteamStoreBaseUrl}/storesearch/"
                 .WithHeader("User-Agent", Constants.BotUserAgent)
+                .WithAutoRedirect(false)
                 .SetQueryParams(new { term = gameName, l = "english", cc })
                 .GetJsonAsync<SteamSearchResponse>();
 
@@ -47,6 +48,7 @@ public class SteamTools
 
         var detailsResponse = await $"{SteamStoreBaseUrl}/appdetails"
             .WithHeader("User-Agent", Constants.BotUserAgent)
+            .WithAutoRedirect(false)
             .SetQueryParams(new { appids = item.Id, cc })
             .GetJsonAsync<Dictionary<string, SteamAppDetailsResponse>>();
 

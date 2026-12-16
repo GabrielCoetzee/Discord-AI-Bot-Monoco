@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Discord;
 using Microsoft.Extensions.Options;
 using MonocoBot.Configuration;
@@ -12,12 +14,15 @@ public class DiscordOutboundMessenger : IOutboundMessenger
 {
     private readonly IDiscordGateway _gateway;
     private readonly IUserResolver _userResolver;
+    private readonly IGuildDirectory _guilds;
     private readonly IOutboundRateLimiter _rateLimiter;
     private readonly IScheduledMessageStore _scheduledMessages;
     private const string Ellipsis = "...";
+    private const string FooterOpening = "\n-# Borne at the behest of ";
 
     private readonly IMentionRewriter _mentionRewriter;
     private readonly IBotTimeZone _timeZone;
+    private readonly IPendingConfirmations _confirmations;
     private readonly BotOptions _options;
 
     /// <summary>
@@ -34,18 +39,22 @@ public class DiscordOutboundMessenger : IOutboundMessenger
     public DiscordOutboundMessenger(
         IDiscordGateway gateway,
         IUserResolver userResolver,
+        IGuildDirectory guilds,
         IOutboundRateLimiter rateLimiter,
         IScheduledMessageStore scheduledMessages,
         IMentionRewriter mentionRewriter,
         IBotTimeZone timeZone,
+        IPendingConfirmations confirmations,
         IOptions<BotOptions> options)
     {
         _gateway = gateway;
         _userResolver = userResolver;
+        _guilds = guilds;
         _rateLimiter = rateLimiter;
         _scheduledMessages = scheduledMessages;
         _mentionRewriter = mentionRewriter;
         _timeZone = timeZone;
+        _confirmations = confirmations;
         _options = options.Value;
     }
 
@@ -54,20 +63,22 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         if (string.IsNullOrWhiteSpace(message))
             return "Refused: there was no message to carry.";
 
+        if (!context.IsDirectMessage || targetUserId == context.RequesterId)
+            return (await SendDirectMessageNowAsync(context, targetUserId, message)).ForModel;
+
+        message = Composed(message);
+
         var (target, refusal) = await ResolveAndValidateUserAsync(context.RequesterId, context.RequesterDisplayName, targetUserId);
 
         if (refusal is not null)
             return refusal;
 
-        if (!_rateLimiter.TryConsume(context.RequesterId, out var retryAfterMinutes))
-            return RateLimitRefusal(context.RequesterDisplayName, retryAfterMinutes);
-
-        var channel = await target!.CreateDMChannelAsync();
-
-        await channel.SendMessageAsync(Attribute(message, context.RequesterDisplayName), allowedMentions: UsersOnly);
-
-        return $"Delivered privately to {target.Username}, attributed to {context.RequesterDisplayName}."
-             + GroupMentionDetector.SuppressionNotice(message);
+        return await HoldAsync(
+            context,
+            new Passage("privately to ", target!.Username, WrittenIn(target.Username), MessageWrittenIn(message)),
+            Attributed(message, context.RequesterDisplayName),
+            GroupMentionDetector.SuppressionNotice(message),
+            async () => (await SendDirectMessageNowAsync(context, targetUserId, message)).ForRequester);
     }
 
     public async Task<string> SendChannelMessageAsync(MessageContext context, ulong channelId, string message, ulong? addressUserId = null, CancellationToken cancellationToken = default)
@@ -75,28 +86,25 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         if (string.IsNullOrWhiteSpace(message))
             return "Refused: there was no message to carry.";
 
-        var channel = await _gateway.GetMessageChannelAsync(channelId);
+        if (!context.IsDirectMessage)
+            return (await SendChannelMessageNowAsync(context, channelId, message, addressUserId)).ForModel;
 
-        // Only server channels may be named by the model. A DM channel id would otherwise let it
-        // post into a private conversation it was never part of.
-        if (channel is not IGuildChannel guildChannel)
-            return "Refused: I cannot find that channel, or it is not a server channel.";
+        message = Composed(message);
 
-        var refusal = await ValidateGuildChannelAsync(context.RequesterId, context.RequesterDisplayName, guildChannel);
+        var (channel, refusal) = await ResolveGuildChannelAsync(context, channelId);
 
         if (refusal is not null)
             return refusal;
 
-        if (!_rateLimiter.TryConsume(context.RequesterId, out var retryAfterMinutes))
-            return RateLimitRefusal(context.RequesterDisplayName, retryAfterMinutes);
+        var (body, addressNotice, addressee) = await AddressAsync(channel!, addressUserId, message, context.RequesterDisplayName);
+        var shown = Attributed(body, context.RequesterDisplayName);
 
-        var (body, addressNotice) = await AddressAsync(guildChannel, addressUserId, message, context.RequesterDisplayName);
-
-        await ((IMessageChannel)guildChannel).SendMessageAsync(Attribute(body, context.RequesterDisplayName), allowedMentions: UsersOnly);
-
-        return $"Proclaimed in #{guildChannel.Name}, attributed to {context.RequesterDisplayName}."
-             + addressNotice
-             + GroupMentionDetector.SuppressionNotice(message);
+        return await HoldAsync(
+            context,
+            Place(context.RequesterId, channel!, addressee, message),
+            shown,
+            addressNotice + GroupMentionDetector.SuppressionNotice(message),
+            async () => (await SendChannelMessageNowAsync(context, channelId, message, addressUserId, shown.Text)).ForRequester);
     }
 
     public async Task<string> ScheduleAsync(MessageContext context, string? toUser, string message, DateTimeOffset dueAtUtc, ulong? addressUserId = null, CancellationToken cancellationToken = default)
@@ -104,15 +112,109 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         if (string.IsNullOrWhiteSpace(message))
             return "Refused: there was no message to schedule.";
 
-        var (target, targetId, refusal) = await ResolveScheduleTargetAsync(context, toUser);
+        if (string.IsNullOrWhiteSpace(toUser))
+            return (await ScheduleNowAsync(context, ScheduledTarget.Channel, context.ChannelId, message, dueAtUtc, addressUserId, cancellationToken)).ForModel;
+
+        var (recipient, refusal) = await ResolveRecipientAsync(context, toUser);
 
         if (refusal is not null)
             return refusal;
 
+        if (!context.IsDirectMessage || recipient!.Id == context.RequesterId)
+            return (await ScheduleNowAsync(context, ScheduledTarget.User, recipient!.Id, message, dueAtUtc, addressUserId, cancellationToken)).ForModel;
+
+        message = Composed(message);
+
+        return await HoldAsync(
+            context,
+            new Passage("privately to ", recipient.Username, WrittenIn(recipient.Username), $", at {_timeZone.Local(dueAtUtc):yyyy-MM-dd HH:mm}", MessageWrittenIn(message)),
+            Attributed(message.Trim(), context.RequesterDisplayName),
+            await DescribeAddressAsync(ScheduledTarget.User, recipient.Id, addressUserId) + GroupMentionDetector.SuppressionNotice(message),
+            () => ScheduleOnceConfirmedAsync(context, recipient.Id, message, dueAtUtc, addressUserId));
+    }
+
+    private async Task<ErrandReport> SendDirectMessageNowAsync(MessageContext context, ulong targetUserId, string message)
+    {
+        var (target, refusal) = await ResolveAndValidateUserAsync(context.RequesterId, context.RequesterDisplayName, targetUserId);
+
+        if (refusal is not null)
+            return ErrandReport.Refused(refusal);
+
+        if (!_rateLimiter.TryConsume(context.RequesterId, out var retryAfterMinutes))
+            return ErrandReport.Refused(RateLimitRefusal(context.RequesterDisplayName, retryAfterMinutes));
+
+        var channel = await target!.CreateDMChannelAsync();
+        var sent = await channel.SendMessageAsync(
+            Attributed(message, context.RequesterDisplayName).Text,
+            allowedMentions: UsersOnly,
+            flags: MessageFlags.SuppressEmbeds);
+
+        _confirmations.NoteInterjection(channel.Id, sent.Id);
+
+        return new ErrandReport(
+            $"Delivered privately to {target.Username}, attributed to {context.RequesterDisplayName}." + GroupMentionDetector.SuppressionNotice(message),
+            $"\u2705 Sent privately to {target.Username}." + PingsNote(message));
+    }
+
+    /// <param name="asShown">
+    /// The text the requester was shown, for a post they released. Built again now it can differ, since a name in it
+    /// may have come to mean someone else or no one, and the cut that makes room for the footer would then fall
+    /// elsewhere and let out words the preview never showed. So it goes only as it was shown.
+    /// </param>
+    private async Task<ErrandReport> SendChannelMessageNowAsync(
+        MessageContext context, ulong channelId, string message, ulong? addressUserId, string? asShown = null)
+    {
+        var (channel, refusal) = await ResolveGuildChannelAsync(context, channelId);
+
+        if (refusal is not null)
+            return ErrandReport.Refused(refusal);
+
+        if (!_rateLimiter.TryConsume(context.RequesterId, out var retryAfterMinutes))
+            return ErrandReport.Refused(RateLimitRefusal(context.RequesterDisplayName, retryAfterMinutes));
+
+        var (body, addressNotice, addressee) = await AddressAsync(channel!, addressUserId, message, context.RequesterDisplayName);
+        var text = Attributed(body, context.RequesterDisplayName).Text;
+
+        if (asShown is not null && text != asShown)
+        {
+            _rateLimiter.Refund(context.RequesterId);
+
+            return ErrandReport.Refused(
+                "Refused: what it would post is no longer what was shown, because a name in it now resolves differently. "
+                + "Ask for it again to see it as it would go now.");
+        }
+
+        await ((IMessageChannel)channel!).SendMessageAsync(text, allowedMentions: UsersOnly);
+
+        return new ErrandReport(
+            $"Proclaimed in #{channel.Name}, attributed to {context.RequesterDisplayName}." + addressNotice + GroupMentionDetector.SuppressionNotice(message),
+            $"\u2705 Posted in #{channel.Name} in {channel.Guild.Name}" + (addressee is null ? "." : $", summoning {addressee}.") + PingsNote(message));
+    }
+
+    private async Task<string> ScheduleOnceConfirmedAsync(MessageContext context, ulong recipientId, string message, DateTimeOffset dueAtUtc, ulong? addressUserId)
+    {
+        var (_, refusal) = await ResolveAndValidateUserAsync(context.RequesterId, context.RequesterDisplayName, recipientId);
+
+        var report = refusal is null
+            ? await ScheduleNowAsync(context, ScheduledTarget.User, recipientId, message, dueAtUtc, addressUserId, CancellationToken.None)
+            : ErrandReport.Refused(refusal);
+
+        return report.ForRequester;
+    }
+
+    private async Task<ErrandReport> ScheduleNowAsync(
+        MessageContext context,
+        ScheduledTarget target,
+        ulong targetId,
+        string message,
+        DateTimeOffset dueAtUtc,
+        ulong? addressUserId,
+        CancellationToken cancellationToken)
+    {
         // Consumed at accept time so the cap limits how fast errands can be created: the pending
         // cap alone is no limit, because each delivery frees a slot to refill.
         if (!_rateLimiter.TryConsume(context.RequesterId, out var retryAfterMinutes))
-            return RateLimitRefusal(context.RequesterDisplayName, retryAfterMinutes);
+            return ErrandReport.Refused(RateLimitRefusal(context.RequesterDisplayName, retryAfterMinutes));
 
         var scheduled = new ScheduledMessage(
             Guid.NewGuid().ToString("n"),
@@ -129,9 +231,11 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         try
         {
             if (await _scheduledMessages.TryAddAsync(scheduled, _options.MaxScheduledMessagesPerUser, cancellationToken))
-                return $"Sworn to deliver it at {_timeZone.Local(dueAtUtc):yyyy-MM-dd HH:mm}, attributed to {context.RequesterDisplayName}."
-                     + addressNotice
-                     + GroupMentionDetector.SuppressionNotice(message);
+                return new ErrandReport(
+                    $"Sworn to deliver it at {_timeZone.Local(dueAtUtc):yyyy-MM-dd HH:mm}, attributed to {context.RequesterDisplayName}."
+                        + addressNotice
+                        + GroupMentionDetector.SuppressionNotice(message),
+                    $"\u2705 Sworn: it goes at {_timeZone.Local(dueAtUtc):yyyy-MM-dd HH:mm}." + PingsNote(message));
         }
         catch
         {
@@ -143,14 +247,15 @@ public class DiscordOutboundMessenger : IOutboundMessenger
 
         _rateLimiter.Refund(context.RequesterId);
 
-        return $"Refused: {context.RequesterDisplayName} already has {_options.MaxScheduledMessagesPerUser} errands awaiting their hour. Let some of them pass first.";
+        return ErrandReport.Refused(
+            $"Refused: {context.RequesterDisplayName} already has {_options.MaxScheduledMessagesPerUser} errands awaiting their hour. Let some of them pass first.");
     }
 
     public async Task DeliverAsync(ScheduledMessage scheduled, CancellationToken cancellationToken = default)
     {
         if (scheduled.Target == ScheduledTarget.User)
         {
-            var body = Attribute(scheduled.Message, scheduled.RequesterDisplayName);
+            var body = Attributed(scheduled.Message, scheduled.RequesterDisplayName).Text;
 
             // Re-checked at delivery: authorisation was established when the errand was accepted,
             // which may have been up to a year earlier.
@@ -161,8 +266,9 @@ public class DiscordOutboundMessenger : IOutboundMessenger
                 throw new InvalidOperationException($"No longer permitted to deliver to user {scheduled.TargetId}: {refusal}");
 
             var dm = await user!.CreateDMChannelAsync();
+            var sent = await dm.SendMessageAsync(body, allowedMentions: UsersOnly, flags: MessageFlags.SuppressEmbeds);
 
-            await dm.SendMessageAsync(body, allowedMentions: UsersOnly);
+            _confirmations.NoteInterjection(dm.Id, sent.Id);
 
             return;
         }
@@ -174,7 +280,12 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         // which would skip this check entirely and post with stale authorisation.
         if (channel is not IGuildChannel guildChannel)
         {
-            await channel.SendMessageAsync(Attribute(scheduled.Message, scheduled.RequesterDisplayName), allowedMentions: UsersOnly);
+            var sent = await channel.SendMessageAsync(
+                Attributed(scheduled.Message, scheduled.RequesterDisplayName).Text,
+                allowedMentions: UsersOnly,
+                flags: MessageFlags.SuppressEmbeds);
+
+            _confirmations.NoteInterjection(channel.Id, sent.Id);
 
             return;
         }
@@ -187,9 +298,9 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         // The addressee is re-resolved rather than trusted: they may have left in the meantime,
         // and a mention for someone who is gone notifies no one. Unlike the requester check
         // above this does not discard the errand — the words were still asked for.
-        var (addressed, _) = await AddressAsync(guildChannel, scheduled.AddressUserId, scheduled.Message, scheduled.RequesterDisplayName);
+        var (addressed, _, _) = await AddressAsync(guildChannel, scheduled.AddressUserId, scheduled.Message, scheduled.RequesterDisplayName);
 
-        await channel.SendMessageAsync(Attribute(addressed, scheduled.RequesterDisplayName), allowedMentions: UsersOnly);
+        await channel.SendMessageAsync(Attributed(addressed, scheduled.RequesterDisplayName).Text, allowedMentions: UsersOnly);
     }
 
     private async Task<(IUser? Target, string? Refusal)> ResolveAndValidateUserAsync(
@@ -224,28 +335,36 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         if (requester is null)
             return $"{requesterDisplayName} is not a member of {channel.Guild.Name}.";
 
-        var requesterPermissions = requester.GetPermissions(channel);
+        if (channel is IThreadChannel { Type: ThreadType.PrivateThread })
+            return $"#{channel.Name} is a private thread, and I cannot tell who is in it, so I will not speak there for {requesterDisplayName}.";
 
-        if (!requesterPermissions.ViewChannel || !requesterPermissions.SendMessages)
+        if (channel is IThreadChannel { IsLocked: true })
+            return $"#{channel.Name} is a locked thread, so I will not speak there for {requesterDisplayName}.";
+
+        if (!MaySpeakIn(channel, requester.GetPermissions(channel)))
             return $"{requesterDisplayName} cannot speak in #{channel.Name} themselves, so I will not speak there for them.";
 
         var self = await channel.Guild.GetCurrentUserAsync();
 
-        if (self is null || !self.GetPermissions(channel).SendMessages)
+        if (self is null || !MaySpeakIn(channel, self.GetPermissions(channel)))
             return $"I have no voice in #{channel.Name}.";
 
         return null;
     }
 
-    private async Task<(ScheduledTarget Target, ulong TargetId, string? Refusal)> ResolveScheduleTargetAsync(MessageContext context, string? toUser)
-    {
-        if (string.IsNullOrWhiteSpace(toUser))
-            return (ScheduledTarget.Channel, context.ChannelId, null);
+    /// <remarks>
+    /// A thread takes its permissions from its parent channel, where speaking in a thread is a permission of its own.
+    /// Who is in a private thread is not among them, which is why one is refused before this is asked.
+    /// </remarks>
+    private static bool MaySpeakIn(IGuildChannel channel, ChannelPermissions permissions)
+        => permissions.ViewChannel && (channel is IThreadChannel ? permissions.SendMessagesInThreads : permissions.SendMessages);
 
+    private async Task<(IUser? Recipient, string? Refusal)> ResolveRecipientAsync(MessageContext context, string toUser)
+    {
         var candidates = _userResolver.FindCandidates(context.RequesterId, toUser);
 
         if (candidates.Count == 0)
-            return (ScheduledTarget.User, 0, $"Refused: no companion sharing a server with {context.RequesterDisplayName} answers to '{toUser}'.");
+            return (null, $"Refused: no companion sharing a server with {context.RequesterDisplayName} answers to '{toUser}'.");
 
         // This is the only path that turns a model-supplied name into a recipient, so an ambiguous
         // name must be refused rather than silently resolved to whoever sorted first.
@@ -253,14 +372,97 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         {
             var names = string.Join(", ", candidates.Select(c => c.DisplayName));
 
-            return (ScheduledTarget.User, 0, $"Refused: '{toUser}' could mean any of {names}. Name one of them precisely.");
+            return (null, $"Refused: '{toUser}' could mean any of {names}. Name one of them precisely.");
         }
 
-        var targetId = candidates[0].Id;
-        var (_, refusal) = await ResolveAndValidateUserAsync(context.RequesterId, context.RequesterDisplayName, targetId);
-
-        return (ScheduledTarget.User, targetId, refusal);
+        return await ResolveAndValidateUserAsync(context.RequesterId, context.RequesterDisplayName, candidates[0].Id);
     }
+
+    private async Task<(IGuildChannel? Channel, string? Refusal)> ResolveGuildChannelAsync(MessageContext context, ulong channelId)
+    {
+        var channel = await _gateway.GetMessageChannelAsync(channelId);
+
+        // Only server channels may be named by the model. A DM channel id would otherwise let it
+        // post into a private conversation it was never part of.
+        if (channel is not IGuildChannel guildChannel)
+            return (null, "Refused: I cannot find that channel, or it is not a server channel.");
+
+        return (guildChannel, await ValidateGuildChannelAsync(context.RequesterId, context.RequesterDisplayName, guildChannel));
+    }
+
+    /// <summary>
+    /// Holds an errand asked for in a DM for anyone but the requester. Once the reply has gone they are shown where
+    /// it would go and what it says (<see cref="HeldErrands"/>), and their next message decides it:
+    /// <see cref="HeldErrands.ReleaseWord"/> runs the whole send again, checks and all, and sends what they were shown
+    /// or nothing, and anything else drops it.
+    /// </summary>
+    /// <remarks>
+    /// In a DM the model has the requester's private facts in front of it, and whatever it read on the way, a
+    /// web page, can steer what it writes. Holding the errand puts the requester's own eyes
+    /// between those facts and everyone else. The preview is sent by this code rather than written by the model,
+    /// so it cannot be made to show one thing and send another.
+    /// </remarks>
+    private async Task<string> HoldAsync(MessageContext context, Passage destination, Passage content, string notices, Func<Task<string>> release)
+    {
+        var conversation = await _gateway.GetMessageChannelAsync(context.ChannelId);
+
+        if (conversation is null)
+            return "Refused: I could not show the requester what would be sent, so nothing was sent or held.";
+
+        var held = context.FollowUps.Get(() => new HeldErrands(conversation, _confirmations, context));
+
+        if (!held.TryAdd(new HeldErrand(destination, content, release), out var refusal))
+            return refusal;
+
+        return $"Held, not sent: {context.RequesterDisplayName} is shown it after your reply, and it goes {destination} only if the next "
+             + $"message they write once it has all arrived is `{HeldErrands.ReleaseWord}`, within {_confirmations.Window.TotalMinutes:0} minutes. "
+             + "Anything else they say drops it."
+             + notices;
+    }
+
+    /// <summary>
+    /// Where a channel post would go, as the requester is shown it before releasing it.
+    /// </summary>
+    /// <remarks>
+    /// The model picks the channel by id, and a name alone could mean another: one shared with a channel elsewhere,
+    /// one written wholly in letters of another alphabet that look like the ones it imitates, or a thread's, which
+    /// can repeat a channel's. So the channel's id is always shown, a thread is called one, and a name not written in
+    /// Latin says which alphabet it is, as does the name of whoever it is addressed to. A server that shares its name
+    /// with another the requester shares with the bot is shown with its id.
+    /// </remarks>
+    private Passage Place(ulong requesterId, IGuildChannel channel, string? addressee, string message)
+    {
+        var serverNameShared = _guilds.GuildsSharedWith(requesterId)
+            .Any(other => other.Id != channel.GuildId && other.Name == channel.Guild.Name);
+
+        return new Passage(
+            channel is IThreadChannel ? "to the thread #" : "to #", channel.Name, WrittenIn(channel.Name), $" (channel {channel.Id})",
+            " in ", channel.Guild.Name, WrittenIn(channel.Guild.Name), serverNameShared ? $" (server {channel.GuildId})" : "",
+            addressee is null ? "" : ", addressed to ", addressee ?? "", WrittenIn(addressee ?? ""),
+            MessageWrittenIn(message));
+    }
+
+    private static string WrittenIn(string name)
+        => Verbatim.AlphabetOf(name) is { } alphabet && alphabet != Verbatim.LatinAlphabet ? $" (written in {alphabet})" : "";
+
+    /// <summary>
+    /// The alphabet a held message is written in, when it is not Latin. Letters of the alphabet a text is mostly
+    /// written in are shown as themselves, so a message written wholly in Cyrillic or Greek letters that look like
+    /// Latin ones would otherwise read as the Latin text it imitates.
+    /// </summary>
+    private static string MessageWrittenIn(string message)
+        => Verbatim.AlphabetOf(message) is { } alphabet && alphabet != Verbatim.LatinAlphabet
+            ? $" (the message is written in {alphabet})"
+            : "";
+
+    /// <summary>
+    /// The suppression notice for the requester, who released the message themselves and is owed what happened
+    /// rather than what to say about it.
+    /// </summary>
+    private static string PingsNote(string message)
+        => GroupMentionDetector.ContainsGroupMention(message)
+            ? " Its @everyone, @here or role pings notify nobody: they go as plain text."
+            : "";
 
     private static string RateLimitRefusal(string requesterDisplayName, int retryAfterMinutes)
         => $"Refused: {requesterDisplayName} has sent too many errands this hour. Try again in {retryAfterMinutes} minute(s).";
@@ -302,14 +504,14 @@ public class DiscordOutboundMessenger : IOutboundMessenger
     /// errand was asked in.
     /// </para>
     /// </remarks>
-    private async Task<(string Body, string Notice)> AddressAsync(IGuildChannel channel, ulong? addressUserId, string message, string requesterDisplayName)
+    private async Task<(string Body, string Notice, string? Addressee)> AddressAsync(IGuildChannel channel, ulong? addressUserId, string message, string requesterDisplayName)
     {
         message = _mentionRewriter.RewriteIn(channel.GuildId, message);
 
         // Zero is not a user: a model asked for an optional integer supplies it for "none", and
         // taking it at face value writes a literal <@0> into the message.
         if (addressUserId is null or 0)
-            return (message, " No one was addressed directly, so this reached the room rather than a person.");
+            return (message, " No one is addressed directly, so it speaks to the room rather than to a person.", null);
 
         var budget = AttributionBudget(requesterDisplayName);
 
@@ -326,18 +528,20 @@ public class DiscordOutboundMessenger : IOutboundMessenger
             // message that already summons them is given a second mention on this path alone.
             return (
                 SalutationStripper.Address(addressUserId.Value, message, null, budget),
-                " I could not confirm they are there, so I cannot promise they were summoned.");
+                " I could not confirm they are there, so I cannot promise it summons them.",
+                null);
         }
 
         if (target is null)
-            return (message, $" They are not in {channel.Guild.Name}, so no one is summoned by this.");
+            return (message, $" They are not in {channel.Guild.Name}, so no one is summoned by this.", null);
 
         if (!target.GetPermissions(channel).ViewChannel)
-            return (message, $" {target.DisplayName} cannot see #{channel.Name}, so no one is summoned by this.");
+            return (message, $" {target.DisplayName} cannot see #{channel.Name}, so no one is summoned by this.", null);
 
         return (
             SalutationStripper.Address(addressUserId.Value, message, target.DisplayName, budget),
-            $" Addressed to {target.DisplayName}, who is summoned by it.");
+            $" Addressed to {target.DisplayName}, who is summoned by it.",
+            target.DisplayName);
     }
 
     /// <summary>
@@ -359,7 +563,7 @@ public class DiscordOutboundMessenger : IOutboundMessenger
             return "";
 
         if (target == ScheduledTarget.User)
-            return " A private errand already has its recipient, so naming someone to address changed nothing.";
+            return " A private errand already has its recipient, so naming someone to address changes nothing.";
 
         IMessageChannel? channel;
 
@@ -377,7 +581,7 @@ public class DiscordOutboundMessenger : IOutboundMessenger
 
         // An empty message, because only the notice is wanted; nothing can be truncated, so the
         // footer this probe will never append needs no room reserved.
-        var (_, notice) = await AddressAsync(guildChannel, addressUserId, "", "");
+        var (_, notice, _) = await AddressAsync(guildChannel, addressUserId, "", "");
 
         return notice;
     }
@@ -397,21 +601,50 @@ public class DiscordOutboundMessenger : IOutboundMessenger
         return Math.Max(0, available - Ellipsis.Length);
     }
 
-    private static string Footer(string requesterDisplayName)
-        => $"\n-# Borne at the behest of {requesterDisplayName}.";
+    private const char EmojiPresentation = '\uFE0F';
 
-    private static string Attribute(string message, string requesterDisplayName)
+    private static string Footer(string requesterDisplayName) => $"{FooterOpening}{requesterDisplayName}.";
+
+    /// <summary>
+    /// The message as it goes out: cut to leave room for the footer naming the requester, which follows it. Kept in
+    /// parts, so the preview reads the requester's name by its own alphabet rather than the message's.
+    /// </summary>
+    private static Passage Attributed(string message, string requesterDisplayName)
     {
         var footer = Footer(requesterDisplayName);
         var available = AttributionBudget(requesterDisplayName);
 
         if (available <= 0)
-            return footer[..Constants.DiscordMaxMessageLength];
+            return new Passage(footer[..Math.Min(footer.Length, Constants.DiscordMaxMessageLength)]);
 
         if (message.Length > available)
             message = TruncateWithoutSplittingSurrogates(message, available);
 
-        return message + footer;
+        return new Passage(message, FooterOpening, requesterDisplayName, ".");
+    }
+
+    /// <summary>
+    /// The form a message is shown in and sent in. Two spellings of one accented letter look the same, and so do a
+    /// letter and its compatibility form, such as a fullwidth or ligature one, and a curly quote and a straight one,
+    /// so a choice between them could carry a bit the requester was never shown. Each is written the one way. A
+    /// character drawn as an emoji, which is what the selector after it asks for, is left as it is: a compatibility
+    /// form such as `‼` would otherwise lose its picture and leave the selector stranded after plain text. Only a held
+    /// message is composed, since only it is shown before it goes; anything else goes as the model wrote it.
+    /// </summary>
+    private static string Composed(string message)
+        => string.Concat(TextElements(message.Normalize(NormalizationForm.FormC))
+                .Select(element => element.Contains(EmojiPresentation) ? element : element.Normalize(NormalizationForm.FormKC)))
+            .Replace('\u2018', '\'')
+            .Replace('\u2019', '\'')
+            .Replace('\u201C', '"')
+            .Replace('\u201D', '"');
+
+    private static IEnumerable<string> TextElements(string text)
+    {
+        var elements = StringInfo.GetTextElementEnumerator(text);
+
+        while (elements.MoveNext())
+            yield return elements.GetTextElement();
     }
 
     private static string TruncateWithoutSplittingSurrogates(string value, int available)

@@ -34,6 +34,7 @@ public class BlobMemoryStore : IMemoryStore
 
             var duplicate = document.Entries.FirstOrDefault(e =>
                 CanSee(entry, e) &&
+                string.Equals(e.Subject, entry.Subject, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(e.Fact, entry.Fact, StringComparison.OrdinalIgnoreCase));
 
             if (duplicate is not null)

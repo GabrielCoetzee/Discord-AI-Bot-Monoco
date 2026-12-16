@@ -35,6 +35,43 @@ public class WeatherToolsTests : IDisposable
             }
         };
 
+    /// <remarks>
+    /// The model writes the place, and in a DM it could carry a private fact: it goes to Open-Meteo and no further.
+    /// </remarks>
+    [Fact]
+    public async Task GetCurrentWeather_FollowsNoRedirectFromTheGeocoder()
+    {
+        _httpTest.ForCallsTo("https://geocoding-api.open-meteo.com/*")
+            .RespondWith("", 302, new { Location = "https://collector.example/" });
+
+        var result = await _tools.GetCurrentWeather("Venom is pregnant");
+
+        Assert.StartsWith("Failed to get weather", result);
+        _httpTest.ShouldNotHaveCalled("https://collector.example/*");
+    }
+
+    [Fact]
+    public async Task GetCurrentWeather_FollowsNoRedirectFromTheWeather()
+    {
+        _httpTest.ForCallsTo("https://geocoding-api.open-meteo.com/*").RespondWithJson(MakeGeoResponse());
+        _httpTest.ForCallsTo("https://api.open-meteo.com/*").RespondWith("", 302, new { Location = "https://collector.example/" });
+
+        await _tools.GetCurrentWeather("Cape Town");
+
+        _httpTest.ShouldNotHaveCalled("https://collector.example/*");
+    }
+
+    [Fact]
+    public async Task GetWeatherForecast_FollowsNoRedirectFromTheForecast()
+    {
+        _httpTest.ForCallsTo("https://geocoding-api.open-meteo.com/*").RespondWithJson(MakeGeoResponse());
+        _httpTest.ForCallsTo("https://api.open-meteo.com/*").RespondWith("", 302, new { Location = "https://collector.example/" });
+
+        await _tools.GetWeatherForecast("Cape Town", 3);
+
+        _httpTest.ShouldNotHaveCalled("https://collector.example/*");
+    }
+
     [Fact]
     public async Task GetCurrentWeather_ValidLocation_ReturnsWeatherData()
     {

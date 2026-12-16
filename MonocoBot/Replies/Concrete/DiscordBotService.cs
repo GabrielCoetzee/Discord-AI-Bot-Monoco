@@ -7,7 +7,6 @@ using Microsoft.Extensions.Options;
 using MonocoBot.Ai;
 using MonocoBot.Configuration;
 using MonocoBot.Conversation;
-using MonocoBot.Memory;
 using MonocoBot.Participation;
 using MonocoBot.Turns;
 
@@ -34,7 +33,8 @@ public class DiscordBotService : IHostedService
     private readonly IMessageContentProcessor _contentProcessor;
     private readonly IMessageContextAccessor _contextAccessor;
     private readonly IMessageSender _messageSender;
-    private readonly IMemoryStore _memoryStore;
+    private readonly IReplyDelivery _replyDelivery;
+    private readonly IAddressedCommands _commands;
     private readonly IUsageReporter _usageReporter;
     private readonly IBotAddressDetector _addressDetector;
     private readonly IAmbientParticipationGate _participationGate;
@@ -49,7 +49,8 @@ public class DiscordBotService : IHostedService
         IMessageContentProcessor contentProcessor,
         IMessageContextAccessor contextAccessor,
         IMessageSender messageSender,
-        IMemoryStore memoryStore,
+        IReplyDelivery replyDelivery,
+        IAddressedCommands commands,
         IUsageReporter usageReporter,
         IBotAddressDetector addressDetector,
         IAmbientParticipationGate participationGate)
@@ -63,7 +64,8 @@ public class DiscordBotService : IHostedService
         _contentProcessor = contentProcessor;
         _contextAccessor = contextAccessor;
         _messageSender = messageSender;
-        _memoryStore = memoryStore;
+        _replyDelivery = replyDelivery;
+        _commands = commands;
         _usageReporter = usageReporter;
         _addressDetector = addressDetector;
         _participationGate = participationGate;
@@ -133,6 +135,10 @@ public class DiscordBotService : IHostedService
         var content = _contentProcessor.StripBotMention(userMessage.Content, _discord.CurrentUser.Id);
         var context = BuildContext(message);
 
+        // Before the greeting, so that even a bare mention answers whatever waits on the requester.
+        if (await TryAnswerCommandAsync(message, context, content))
+            return;
+
         if (string.IsNullOrWhiteSpace(content) && userMessage.Attachments.Count == 0)
         {
             await message.Channel.SendMessageAsync(
@@ -141,14 +147,35 @@ public class DiscordBotService : IHostedService
             return;
         }
 
-        if (IsForgetCommand(content))
-        {
-            await ForgetEverythingAsync(message, context);
-
-            return;
-        }
-
         await RespondAsync(message, userMessage, context);
+    }
+
+    /// <remarks>
+    /// Guarded like the reply itself: what a release did has already happened by the time its report is sent, so a
+    /// failure here must still reach the logs and the requester rather than escape into Discord.Net's dispatcher.
+    /// </remarks>
+    private async Task<bool> TryAnswerCommandAsync(SocketMessage message, MessageContext context, string content)
+    {
+        try
+        {
+            var repliesTo = message.Reference?.MessageId is { IsSpecified: true } replied ? replied.Value : (ulong?)null;
+            var command = await _commands.TryHandleAsync(context, message.Id, content, repliesTo);
+
+            if (command.Text is { } text)
+                await _replyDelivery.DeliverAsync(message.Channel, text, message.Id, context);
+
+            return command.IsAnswered;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error answering what waited on {User}", message.Author.Username);
+
+            await message.Channel.SendMessageAsync(
+                "❌ Something struck me down mid-thought. The details are in my logs, where they belong.",
+                messageReference: new MessageReference(message.Id));
+
+            return true;
+        }
     }
 
     private async Task RespondAsync(SocketMessage message, SocketUserMessage userMessage, MessageContext context)
@@ -168,7 +195,7 @@ public class DiscordBotService : IHostedService
                 ? "Words fail me. A rare and troubling defeat."
                 : response.Text;
 
-            await _messageSender.SendResponseAsync(message.Channel, responseText, message.Id);
+            await _replyDelivery.DeliverAsync(message.Channel, responseText, message.Id, context);
         }
         catch (Exception ex)
         {
@@ -247,26 +274,6 @@ public class DiscordBotService : IHostedService
         }
     }
 
-    private async Task ForgetEverythingAsync(SocketMessage message, MessageContext context)
-    {
-        try
-        {
-            var removed = await _memoryStore.ClearAsync(MemoryScope.User, context.RequesterId);
-
-            await message.Channel.SendMessageAsync(
-                ForgetConfirmation.Describe(removed, context.IsDirectMessage),
-                messageReference: new MessageReference(message.Id));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to clear memories for {User}", context.RequesterId);
-
-            await message.Channel.SendMessageAsync(
-                "❌ I could not clear my memory. The details are in my logs.",
-                messageReference: new MessageReference(message.Id));
-        }
-    }
-
     private MessageContext BuildContext(SocketMessage message, bool isUnprompted = false)
         => new(
             message.Author.Id,
@@ -274,9 +281,4 @@ public class DiscordBotService : IHostedService
             message.Channel.Id,
             (message.Channel as SocketGuildChannel)?.Guild.Id,
             isUnprompted);
-
-    private static bool IsForgetCommand(string content)
-        => content.Equals("clear", StringComparison.OrdinalIgnoreCase)
-        || content.Equals("reset", StringComparison.OrdinalIgnoreCase)
-        || content.Equals("forget me", StringComparison.OrdinalIgnoreCase);
 }

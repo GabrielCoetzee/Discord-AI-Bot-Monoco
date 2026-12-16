@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using MonocoBot.Guilds;
+using MonocoBot.Time;
 using MonocoBot.Turns;
 
 namespace MonocoBot.Memory;
@@ -9,15 +10,18 @@ public class MemoryTools
     private readonly IMemoryStore _memoryStore;
     private readonly IMessageContextAccessor _contextAccessor;
     private readonly IUserResolver _userResolver;
+    private readonly IBotTimeZone _timeZone;
 
     public MemoryTools(
         IMemoryStore memoryStore,
         IMessageContextAccessor contextAccessor,
-        IUserResolver userResolver)
+        IUserResolver userResolver,
+        IBotTimeZone timeZone)
     {
         _memoryStore = memoryStore;
         _contextAccessor = contextAccessor;
         _userResolver = userResolver;
+        _timeZone = timeZone;
     }
 
     [Description("Commits a fact to long-term memory so it is still known in future conversations, days or weeks from now. " +
@@ -159,11 +163,11 @@ public class MemoryTools
         return Format(displayName, visible);
     }
 
-    private static string Format(string label, IEnumerable<MemoryEntry> entries)
+    private string Format(string label, IEnumerable<MemoryEntry> entries)
     {
         var lines = entries
             .OrderBy(e => e.RecordedAt)
-            .Select(e => $"- {e.Subject}: {e.Fact} (recorded {e.RecordedAt:yyyy-MM-dd})")
+            .Select(e => $"- {e.Subject}: {e.Fact} (recorded {_timeZone.Local(e.RecordedAt):yyyy-MM-dd})")
             .ToList();
 
         return lines.Count == 0

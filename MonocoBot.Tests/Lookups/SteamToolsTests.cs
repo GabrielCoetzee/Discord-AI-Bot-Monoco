@@ -10,6 +10,34 @@ public class SteamToolsTests : IDisposable
 
     public void Dispose() => _httpTest.Dispose();
 
+    /// <remarks>
+    /// The model writes the search term, and in a DM it could carry a private fact: it goes to Steam and no further.
+    /// </remarks>
+    [Fact]
+    public async Task LookupSteamPrice_FollowsNoRedirectFromTheSearch()
+    {
+        _httpTest.ForCallsTo("https://store.steampowered.com/api/storesearch/*")
+            .RespondWith("", 302, new { Location = "https://collector.example/" });
+
+        var result = await _tools.LookupSteamPrice("Venom is pregnant");
+
+        Assert.StartsWith("Failed to look up Steam price", result);
+        _httpTest.ShouldNotHaveCalled("https://collector.example/*");
+    }
+
+    [Fact]
+    public async Task LookupSteamPrice_FollowsNoRedirectFromTheDetails()
+    {
+        _httpTest.ForCallsTo("https://store.steampowered.com/api/storesearch/*")
+            .RespondWithJson(new { total = 1, items = new[] { new { id = 440, name = "Team Fortress 2" } } });
+        _httpTest.ForCallsTo("https://store.steampowered.com/api/appdetails*")
+            .RespondWith("", 302, new { Location = "https://collector.example/" });
+
+        await _tools.LookupSteamPrice("Team Fortress 2");
+
+        _httpTest.ShouldNotHaveCalled("https://collector.example/*");
+    }
+
     [Fact]
     public async Task LookupSteamPrice_NoResults_ReturnsNotFoundMessage()
     {

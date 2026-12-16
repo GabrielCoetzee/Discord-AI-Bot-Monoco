@@ -66,7 +66,7 @@ public class OutboundAddressingTests
         _gateway.GetMessageChannelAsync(ChannelId).Returns(channel);
 
         var messenger = new DiscordOutboundMessenger(
-            _gateway, _userResolver, _rateLimiter, _store, rewriter, new FixedTimeZone(), Options.Create(new BotOptions()));
+            _gateway, _userResolver, Substitute.For<IGuildDirectory>(), _rateLimiter, _store, rewriter, new FixedTimeZone(), Substitute.For<IPendingConfirmations>(), Options.Create(new BotOptions()));
 
         await messenger.SendChannelMessageAsync(Context, ChannelId, "@Driftr, come at once", AddresseeId);
 
@@ -115,7 +115,7 @@ public class OutboundAddressingTests
     }
 
     private DiscordOutboundMessenger Create()
-        => new(_gateway, _userResolver, _rateLimiter, _store, PassThrough(), new FixedTimeZone(), Options.Create(new BotOptions()));
+        => new(_gateway, _userResolver, Substitute.For<IGuildDirectory>(), _rateLimiter, _store, PassThrough(), new FixedTimeZone(), Substitute.For<IPendingConfirmations>(), Options.Create(new BotOptions()));
 
     /// <summary>
     /// A channel the requester and the bot may both speak in. <paramref name="addresseeIsMember"/>
@@ -245,7 +245,7 @@ public class OutboundAddressingTests
         var result = await Create().SendChannelMessageAsync(Context, ChannelId, "A joke for the room.");
 
         Assert.DoesNotContain("<@", SentText(channel));
-        Assert.Contains("No one was addressed", result);
+        Assert.Contains("No one is addressed", result);
     }
 
     /// <remarks>
@@ -356,7 +356,7 @@ public class OutboundAddressingTests
         var result = await Create().SendChannelMessageAsync(Context, ChannelId, "A joke for the room.", addressUserId: 0);
 
         Assert.DoesNotContain("<@", SentText(channel));
-        Assert.Contains("No one was addressed", result);
+        Assert.Contains("No one is addressed", result);
     }
 
     /// <remarks>

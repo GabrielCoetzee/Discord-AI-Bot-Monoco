@@ -10,10 +10,10 @@ Mention the bot or DM it and it will respond with context-aware, multi-turn conv
 
 - **Multi-provider AI** — Supports OpenAI, Azure OpenAI (Azure AI Foundry), and local Ollama models.
 - **Reads the room** — Builds each reply from the surrounding channel conversation fetched live from Discord, not just the message that mentioned him, so he follows what's actually being discussed. He can also read further back on request.
-- **Long-term memory** — Remembers durable facts about companions and the server across restarts, backed by Azure Blob Storage. Anything learned in a DM stays private and never surfaces in a public channel. Say `clear`, `reset`, or `forget me` to wipe what he remembers about you.
-- **Herald duties** — Ask him to DM someone or post in a channel on your behalf. Every delivered message names who asked, he refuses to post anywhere you couldn't post yourself, and sends are rate-limited per person.
+- **Long-term memory** — Remembers durable facts about companions and the server across restarts, backed by Azure Blob Storage. Anything learned in a DM stays private and never surfaces in a public channel. Say `clear`, `reset`, or `forget me`, then answer `forget me` when he asks, to wipe what he remembers about you.
+- **Herald duties** — Ask him to DM someone or post in a channel on your behalf. Every delivered message names who asked, he refuses to post anywhere you couldn't post yourself, and sends are rate-limited per person. Asked from a DM, he shows you a message meant for anyone else, exactly as it would go, and sends it only if you answer `send`. Links in his DMs carry no preview.
 - **Scheduled reminders** — "Remind us about game night on Friday at 8pm", delivered into the current channel, or privately to a named person. Pending reminders survive a restart, count against your hourly send budget, and are re-checked against your permissions before delivery.
-- **Web search & page reading** — Search the web (via DuckDuckGo, no API key needed) and fetch the text content of any public URL.
+- **Web search & page reading** — Search the web (via DuckDuckGo, no API key needed) and fetch the text content of a public URL. In a DM he opens only a link you wrote or a search returned.
 - **Steam pricing** — Look up a game's current Steam price and discount, using real regional pricing.
 - **Weather & timezones** — Current conditions, short forecasts, and timezone conversion.
 - **Long message handling** — Automatically splits responses that exceed Discord's 2000-character limit.

@@ -103,6 +103,33 @@ public class ConversationContextTests
             context, Substitute.For<IMessageChannel>(), Substitute.For<IMessage>()));
     }
 
+    /// <summary>
+    /// In a DM, <c>ReadWebPage</c> opens only the links the turn admitted: those the people here wrote, never
+    /// one the bot wrote, since the model wrote it and could have put anything in it.
+    /// </summary>
+    [Fact]
+    public async Task LinksThePeopleHereWroteAreAdmittedAndTheBotsAreNot()
+    {
+        var builder = Create();
+        var context = new MessageContext(RequesterId, "Venom", ChannelId: 500, GuildId: null);
+
+        _history.GetRecentAsync(Arg.Any<IMessageChannel>(), Arg.Any<int>(), Arg.Any<ulong?>(), Arg.Any<CancellationToken>())
+            .Returns(new List<ChannelMessage>
+            {
+                new(1, RequesterId, "Venom", false, "what do you make of https://example.com/mine?", StampedAt, []),
+                new(2, 99, "Monoco", true, "Try https://example.com/written-by-the-model", StampedAt, [])
+            });
+
+        _history.Describe(Arg.Any<IMessage>())
+            .Returns(new ChannelMessage(3, RequesterId, "Venom", false, "and https://example.com/just-now", StampedAt, []));
+
+        await builder.BuildAddressedAsync(context, Substitute.For<IMessageChannel>(), Substitute.For<IMessage>());
+
+        Assert.True(context.Links.Allows("https://example.com/mine"));
+        Assert.True(context.Links.Allows("https://example.com/just-now"));
+        Assert.False(context.Links.Allows("https://example.com/written-by-the-model"));
+    }
+
     [Fact]
     public async Task Roster_ListsEveryoneSeenWithTheirMentionSyntax()
     {

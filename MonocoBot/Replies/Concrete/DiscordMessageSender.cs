@@ -1,5 +1,4 @@
 using Discord;
-using Discord.WebSocket;
 using MonocoBot.Mentions;
 
 namespace MonocoBot.Replies;
@@ -31,11 +30,12 @@ public class DiscordMessageSender : IMessageSender
         MentionRepliedUser = true
     };
 
-    public async Task SendResponseAsync(ISocketMessageChannel channel, string text, ulong? replyToId = null)
+    public async Task<ulong> SendResponseAsync(IMessageChannel channel, string text, ulong? replyToId = null)
     {
         // Before splitting, so a tag is never cut across two messages.
         var chunks = MessageSplitter.Split(_mentionRewriter.Rewrite(text));
         var isFirst = true;
+        var lastSent = 0UL;
 
         foreach (var chunk in chunks)
         {
@@ -43,9 +43,21 @@ public class DiscordMessageSender : IMessageSender
                 ? new MessageReference(replyToId.Value)
                 : null;
 
-            await channel.SendMessageAsync(chunk, messageReference: reference, allowedMentions: UsersOnly);
+            var sent = await channel.SendMessageAsync(chunk, messageReference: reference, allowedMentions: UsersOnly, flags: FlagsFor(channel));
 
+            lastSent = sent.Id;
             isFirst = false;
         }
+
+        return lastSent;
     }
+
+    /// <remarks>
+    /// Discord previews a link by fetching it, and a fetched link hands whatever it carries to the server it
+    /// names. In a DM the model has the requester's private facts in front of it, so a link it was steered into
+    /// writing there could carry them off before anyone read the reply. Any channel outside a server is a DM by
+    /// the turn's own reckoning, so that is the test.
+    /// </remarks>
+    private static MessageFlags FlagsFor(IMessageChannel channel)
+        => channel is IGuildChannel ? MessageFlags.None : MessageFlags.SuppressEmbeds;
 }

@@ -38,6 +38,7 @@ public class WeatherTools
 
             var result = await $"{WeatherBaseUrl}/forecast"
                 .WithHeader("User-Agent", Constants.BotUserAgent)
+                .WithAutoRedirect(false)
                 .SetQueryParams(new
                 {
                     latitude = geo.Latitude,
@@ -83,6 +84,7 @@ public class WeatherTools
 
             var result = await $"{WeatherBaseUrl}/forecast"
                 .WithHeader("User-Agent", Constants.BotUserAgent)
+                .WithAutoRedirect(false)
                 .SetQueryParams(new
                 {
                     latitude = geo.Latitude,
@@ -115,6 +117,7 @@ public class WeatherTools
     {
         var response = await $"{GeocodingBaseUrl}/search"
             .WithHeader("User-Agent", Constants.BotUserAgent)
+            .WithAutoRedirect(false)
             .SetQueryParams(new { name = location, count = 1, language = "en" })
             .GetJsonAsync<GeocodingResponse>();
 

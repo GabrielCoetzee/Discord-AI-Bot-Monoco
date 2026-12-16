@@ -77,6 +77,10 @@ public class ConversationBuilder : IConversationBuilder
         if (!turns.Any(m => m.Id == triggeringMessage.Id))
             turns.Add(_historyProvider.Describe(triggeringMessage));
 
+        // What the people here wrote is theirs to have opened; what the bot wrote is not, since the model wrote it.
+        foreach (var turn in turns.Where(t => !t.IsSelf))
+            context.Links.AdmitEveryLinkIn(turn.Content);
+
         // The stable prompt is kept as its own message and live context as a second one, so the
         // large prefix stays byte-identical between calls and remains eligible for prompt caching.
         var messages = new List<ChatMessage>

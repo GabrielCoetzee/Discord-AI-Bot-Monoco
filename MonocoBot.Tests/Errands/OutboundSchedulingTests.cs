@@ -53,7 +53,7 @@ public class OutboundSchedulingTests
     }
 
     private DiscordOutboundMessenger Create(int maxScheduled = 10)
-        => new(_gateway, _userResolver, _rateLimiter, _store, PassThrough(), new FixedTimeZone(),
+        => new(_gateway, _userResolver, Substitute.For<IGuildDirectory>(), _rateLimiter, _store, PassThrough(), new FixedTimeZone(), Substitute.For<IPendingConfirmations>(),
             Options.Create(new BotOptions { MaxScheduledMessagesPerUser = maxScheduled }));
 
     private void AllowRate(bool allowed)
