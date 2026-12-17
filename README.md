@@ -10,10 +10,10 @@ Mention the bot or DM it and it will respond with context-aware, multi-turn conv
 
 - **Multi-provider AI** — Supports OpenAI, Azure OpenAI (Azure AI Foundry), and local Ollama models.
 - **Reads the room** — Builds each reply from the surrounding channel conversation fetched live from Discord, not just the message that mentioned him, so he follows what's actually being discussed. He can also read further back on request.
-- **Long-term memory** — Remembers durable facts about companions and the server across restarts, backed by Azure Blob Storage. Anything learned in a DM stays private and never surfaces in a public channel. Say `clear`, `reset`, or `forget me` to wipe what he remembers about you.
-- **Herald duties** — Ask him to DM someone or post in a channel on your behalf. Every delivered message names who asked, he refuses to post anywhere you couldn't post yourself, and sends are rate-limited per person.
+- **Long-term memory** — Remembers durable facts about companions and the server across restarts, backed by Azure Blob Storage. Anything learned in a DM stays private and never surfaces in a public channel. Say `clear`, `reset`, or `forget me`, then answer `forget me` when he asks, to wipe what he remembers about you.
+- **Herald duties** — Ask him to DM someone or post in a channel on your behalf. Every delivered message names who asked, he refuses to post anywhere you couldn't post yourself, and sends are rate-limited per person. Links in his DMs carry no preview.
 - **Scheduled reminders** — "Remind us about game night on Friday at 8pm", delivered into the current channel, or privately to a named person. Pending reminders survive a restart, count against your hourly send budget, and are re-checked against your permissions before delivery.
-- **Web search & page reading** — Search the web (via DuckDuckGo, no API key needed) and fetch the text content of any public URL.
+- **Web search & page reading** — Search the web (via DuckDuckGo, no API key needed) and fetch the text content of a public URL. In a DM he opens only a link you wrote or a search returned.
 - **Steam pricing** — Look up a game's current Steam price and discount, using real regional pricing.
 - **Weather & timezones** — Current conditions, short forecasts, and timezone conversion.
 - **Long message handling** — Automatically splits responses that exceed Discord's 2000-character limit.
@@ -72,7 +72,7 @@ The bot reads settings from `appsettings.json` and supports [.NET User Secrets](
 | `MaxChannelHistoryFetch` | Ceiling on the deep-dig history tool (default: `100`). |
 | `StorageConnectionString` | Azure Storage connection string for memory and reminders. Both are disabled without it. |
 | `StorageContainerName` | Blob container name (default: `monoco`). |
-| `MaxMemoriesPerSubject` | Facts kept per subject before the oldest is evicted (default: `30`). |
+| `MaxMemoriesPerSubject` | Facts kept per subject before the oldest is evicted, counted apart for public facts and those told in a DM (default: `30`). |
 | `MaxOutboundMessagesPerHour` | Per-person cap on proactive DMs and channel posts (default: `10`). |
 | `MaxScheduledMessagesPerUser` | Per-person cap on pending reminders (default: `10`). |
 
@@ -210,35 +210,9 @@ Set configuration via environment variables prefixed with `Bot__` (double unders
 
 ## Project Structure
 
-```
-MonocoBot/
-├── Configuration/
-│   └── BotOptions.cs            # Strongly-typed configuration model
-├── Models/                      # Domain records and external API DTOs
-├── Resources/
-│   └── system-prompt.txt        # Monoco's personality prompt
-├── Services/
-│   ├── Abstract/                # Interfaces only
-│   └── Concrete/                # Implementations
-│       ├── DiscordBotService.cs           # Hosted service — Discord events, orchestration
-│       ├── ConversationBuilder.cs         # Prompt assembly (stable prefix + live context + history)
-│       ├── DiscordChannelHistoryProvider.cs  # Live conversation context from Discord
-│       ├── BlobMemoryStore.cs             # Long-term memory (ETag optimistic concurrency)
-│       ├── DiscordOutboundMessenger.cs    # Proactive sends + all guardrails
-│       └── ScheduledMessageDispatcher.cs  # Reminder delivery loop
-├── Tools/
-│   ├── ConversationTools.cs     # Deep-dig channel history
-│   ├── DateTimeTools.cs         # Timezone conversion
-│   ├── DirectoryTools.cs        # Name → user ID lookup
-│   ├── MemoryTools.cs           # Remember / Recall / Forget
-│   ├── MessengerTools.cs        # DM, channel post, scheduled message
-│   ├── SteamTools.cs            # Steam store pricing
-│   ├── WeatherTools.cs          # Current weather and forecasts
-│   └── WebSearchTools.cs        # DuckDuckGo search and web page reader
-├── appsettings.json             # Default configuration
-├── Program.cs                   # Host builder, DI setup, AI provider selection
-└── MonocoBot.csproj             # Project file (.NET 10)
-```
+The code is organised by feature. Each folder under `MonocoBot/` (`Replies`, `Turns`, `Conversation`, `Participation`, `Ai`, `Mentions`, `Errands`, `Memory`, `Guilds`, `Time`, `Storage`, `Lookups`) holds one capability's interfaces, implementations and models, and its AI tool if it has one, and `MonocoBot.Tests/` mirrors the same folders.
+
+[ARCHITECTURE.md](ARCHITECTURE.md) says where to start reading, what each feature owns, and the rules that span features.
 
 ## License
 

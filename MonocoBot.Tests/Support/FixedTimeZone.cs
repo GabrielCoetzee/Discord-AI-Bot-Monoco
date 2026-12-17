@@ -1,4 +1,4 @@
-using MonocoBot.Services;
+using MonocoBot.Time;
 
 namespace MonocoBot.Tests.Support;
 
