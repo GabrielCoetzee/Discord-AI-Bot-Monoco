@@ -59,7 +59,7 @@ public class OutboundMentionTests
     }
 
     private DiscordOutboundMessenger Create()
-        => new(_gateway, _userResolver, Substitute.For<IGuildDirectory>(), _rateLimiter, _store, PassThrough(), new FixedTimeZone(), Substitute.For<IPendingConfirmations>(), Options.Create(new BotOptions()));
+        => new(_gateway, _userResolver, _rateLimiter, _store, PassThrough(), new FixedTimeZone(), Options.Create(new BotOptions()));
 
     /// <summary>
     /// Found by argument type rather than position, so a change to Discord.Net's long parameter

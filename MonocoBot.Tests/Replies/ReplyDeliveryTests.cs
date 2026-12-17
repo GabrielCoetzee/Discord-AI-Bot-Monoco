@@ -7,7 +7,7 @@ using NSubstitute.ExceptionExtensions;
 namespace MonocoBot.Tests.Replies;
 
 /// <summary>
-/// What a turn left, such as a held errand's preview, comes after the reply and never before it.
+/// What a turn left, such as the forget command's question, comes after the reply and never before it.
 /// </summary>
 public class ReplyDeliveryTests
 {

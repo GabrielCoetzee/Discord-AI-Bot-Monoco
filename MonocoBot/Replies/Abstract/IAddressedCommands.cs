@@ -3,8 +3,8 @@ using MonocoBot.Turns;
 namespace MonocoBot.Replies;
 
 /// <summary>
-/// Addressed messages the bot answers itself, without the model: a word that releases something held for the
-/// requester, the forget command, and saying what became of a held errand the message did not release.
+/// Addressed messages the bot answers itself, without the model: the forget command, the answer to its question,
+/// and saying what became of anything held that the message did not release.
 /// </summary>
 public interface IAddressedCommands
 {

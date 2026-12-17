@@ -9,8 +9,8 @@ using NSubstitute.ExceptionExtensions;
 namespace MonocoBot.Tests.Replies;
 
 /// <summary>
-/// The forget command asks before it clears, and whatever becomes of something held, released, dropped or never
-/// there, is said here, by code, rather than left for the model to guess.
+/// The forget command asks before it clears, and whatever becomes of something held, released or dropped, is said
+/// here, by code, rather than left for the model to guess.
 /// </summary>
 /// <remarks>
 /// A bare "clear" or "reset" answering anything the bot said used to wipe every memory on the spot.
@@ -19,8 +19,8 @@ public class AddressedCommandsTests
 {
     private const ulong RequesterId = 1001;
 
-    private const string DroppedUnseenSend =
-        "\U0001f5d1\ufe0f Dropped: you wrote before I had finished showing what was waiting on `send`, so it was not done.";
+    private const string DroppedUnseenProceed =
+        "\U0001f5d1\ufe0f Dropped: you wrote before I had finished showing what was waiting on `proceed`, so it was not done.";
 
     private readonly MessageContext _inAChannel = new(RequesterId, "Venom", ChannelId: 500, GuildId: 7777);
     private readonly MessageContext _inADirectMessage = new(RequesterId, "Venom", ChannelId: 600, GuildId: null);
@@ -57,10 +57,10 @@ public class AddressedCommandsTests
     }
 
     /// <summary>
-    /// A message held in the DM, its preview the latest message there.
+    /// Something held in the DM, the question asking for it the latest message there.
     /// </summary>
-    private void HoldAMessage()
-        => _confirmations.Hold(_inADirectMessage, "send", ++_latest, () => Task.FromResult("Delivered privately to duke."));
+    private void HoldSomething()
+        => _confirmations.Hold(_inADirectMessage, "proceed", ++_latest, () => Task.FromResult("Done."));
 
     [Theory]
     [InlineData("clear")]
@@ -183,126 +183,86 @@ public class AddressedCommandsTests
     [Fact]
     public async Task AWordThatReleasesSomethingIsAnsweredWithWhatItDid()
     {
-        HoldAMessage();
+        HoldSomething();
 
-        var reply = await SayAsync(_inADirectMessage, "send");
+        var reply = await SayAsync(_inADirectMessage, "proceed");
 
-        Assert.Equal(CommandReply.Answer("Delivered privately to duke."), reply);
+        Assert.Equal(CommandReply.Answer("Done."), reply);
     }
 
     [Fact]
     public async Task WhatAReleaseDropsIsSaidAlongsideWhatItDid()
     {
         await SayAsync(_inADirectMessage, "clear");
-        HoldAMessage();
+        HoldSomething();
 
-        var reply = await SayAsync(_inADirectMessage, "send");
+        var reply = await SayAsync(_inADirectMessage, "proceed");
 
         Assert.Equal(
             CommandReply.Answer(
                 "\U0001f5d1\ufe0f Dropped: what was waiting on `forget me` needed that word on its own, so it was not done.\n"
-                + "Delivered privately to duke."),
+                + "Done."),
             reply);
     }
 
-    /// <remarks>
-    /// Left to the model, a "send" beneath a lapsed preview reads as permission given, and it could report as sent
-    /// what never went.
-    /// </remarks>
     [Fact]
-    public async Task ASendWithNothingWaitingIsAnsweredRatherThanLeftToTheModel()
-    {
-        var reply = await SayAsync(_inADirectMessage, "Send.");
-
-        Assert.True(reply.IsAnswered);
-        Assert.StartsWith("\U0001f4ed Nothing is waiting on `send`", reply.Text);
-    }
-
-    /// <remarks>
-    /// Nothing is ever held there, so the word can only be an answer to the model, to a question of its own.
-    /// </remarks>
-    [Theory]
-    [InlineData("send")]
-    [InlineData("Send.")]
-    public async Task ASendInAServerChannelIsLeftToTheModel(string said)
-    {
-        Assert.Equal(CommandReply.Nothing, await SayAsync(_inAChannel, said));
-    }
-
-    [Fact]
-    public async Task ASendWrittenBeforeThePreviewArrivedIsSaidToBeDroppedNotFoundWanting()
+    public async Task AnAnswerWrittenBeforeItWasAskedIsSaidToBeDroppedNotFoundWanting()
     {
         var inHaste = ++_latest;
-        HoldAMessage();
+        HoldSomething();
 
-        var reply = await _commands.TryHandleAsync(_inADirectMessage, inHaste, "send");
+        var reply = await _commands.TryHandleAsync(_inADirectMessage, inHaste, "proceed");
 
-        Assert.Equal(CommandReply.Answer(DroppedUnseenSend), reply);
+        Assert.Equal(CommandReply.Aside(DroppedUnseenProceed), reply);
     }
 
     [Fact]
-    public async Task ASendWrittenAfterSomethingElseWasPostedIsSaidToBeDroppedNotFoundWanting()
-    {
-        HoldAMessage();
-        _confirmations.NoteInterjection(_inADirectMessage.ChannelId, ++_latest);
-
-        var reply = await _commands.TryHandleAsync(_inADirectMessage, ++_latest, "send");
-
-        Assert.Equal(
-            CommandReply.Answer(
-                "\U0001f5d1\ufe0f Dropped: something else was posted here after what was waiting on `send` was shown, so it was not done. Ask again to see it last."),
-            reply);
-    }
-
-    [Fact]
-    public async Task ASendWrittenAsAReplyToAnAnsweredMessageIsSaidToBeDroppedNotFoundWanting()
+    public async Task AnAnswerWrittenAsAReplyToAnAnsweredMessageIsSaidToBeDroppedNotFoundWanting()
     {
         var answered = ++_latest;
         await _commands.TryHandleAsync(_inADirectMessage, answered, "hello");
-        HoldAMessage();
+        HoldSomething();
 
-        var reply = await _commands.TryHandleAsync(_inADirectMessage, ++_latest, "send", repliesTo: answered);
+        var reply = await _commands.TryHandleAsync(_inADirectMessage, ++_latest, "proceed", repliesTo: answered);
 
         Assert.Equal(
-            CommandReply.Answer(
-                "\U0001f5d1\ufe0f Dropped: you replied to a message you had already answered, not to what was waiting on `send`, so it was not done. Ask again if it should still go."),
+            CommandReply.Aside(
+                "\U0001f5d1\ufe0f Dropped: you replied to a message you had already answered, not to what was waiting on `proceed`, so it was not done. Ask again if it should still be done."),
             reply);
     }
 
     [Fact]
-    public async Task AHeldErrandDroppedByAnythingElseIsSaidToBeDroppedAndTheModelStillAnswers()
+    public async Task WhatAnythingElseDropsIsSaidAndTheModelStillAnswers()
     {
-        HoldAMessage();
+        HoldSomething();
 
-        var reply = await SayAsync(_inADirectMessage, "yes, send it");
+        var reply = await SayAsync(_inADirectMessage, "yes, go ahead");
 
         Assert.False(reply.IsAnswered);
-        Assert.StartsWith("\U0001f5d1\ufe0f Dropped: what was waiting on `send`", reply.Text);
-    }
-
-    [Fact]
-    public async Task WhatASendDropsIsSaidAlongsideTheAnswer()
-    {
-        await SayAsync(_inADirectMessage, "clear");
-
-        var reply = await SayAsync(_inADirectMessage, "send");
-
-        Assert.True(reply.IsAnswered);
-        Assert.Contains("`forget me`", reply.Text);
-        Assert.Contains("Nothing is waiting on `send`", reply.Text);
-        await _store.DidNotReceive().ClearAsync(Arg.Any<MemoryScope>(), Arg.Any<ulong>(), Arg.Any<CancellationToken>());
+        Assert.StartsWith("\U0001f5d1\ufe0f Dropped: what was waiting on `proceed`", reply.Text);
     }
 
     [Fact]
     public async Task AForgetRequestSaysWhatItDroppedBeforeItAsks()
     {
-        HoldAMessage();
+        HoldSomething();
 
         var reply = await SayAsync(_inADirectMessage, "clear");
 
         Assert.True(reply.IsAnswered);
-        Assert.StartsWith("\U0001f5d1\ufe0f Dropped: what was waiting on `send`", reply.Text);
+        Assert.StartsWith("\U0001f5d1\ufe0f Dropped: what was waiting on `proceed`", reply.Text);
         Assert.EndsWith(ForgetConfirmation.Ask(_confirmations.Window, isDirectMessage: true), reply.Text);
+    }
+
+    /// <remarks>
+    /// Nothing waits on "send" any more, in a DM or anywhere else, so it is the model's to answer.
+    /// </remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASendIsLeftToTheModel(bool inADirectMessage)
+    {
+        Assert.Equal(CommandReply.Nothing, await SayAsync(inADirectMessage ? _inADirectMessage : _inAChannel, "send"));
     }
 
     [Theory]

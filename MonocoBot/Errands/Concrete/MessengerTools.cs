@@ -23,7 +23,6 @@ public class MessengerTools
     [Description("Sends a private message to a companion on behalf of the person speaking to you. " +
         "A footer naming the sender is appended automatically, so do not append their name to the message yourself, " +
         "and do not sign it with your own name either — you are already shown as its author. " +
-        "From a private conversation, a message for anyone but the person speaking to you is held, and goes only if their next message is `send`. " +
         "Use FindUser first if you do not have their user ID.")]
     public async Task<string> SendDirectMessage(
         [Description("The Discord user ID of the recipient")] ulong userId,
@@ -34,7 +33,6 @@ public class MessengerTools
         "A footer naming the sender is appended automatically, so do not append their name to the message yourself, " +
         "and do not sign it with your own name either — you are already shown as its author. " +
         "It is refused if they could not speak in that channel themselves. " +
-        "From a private conversation it is held, and goes only if the next message of the person speaking to you is `send`. " +
         "Use FindChannel first if you do not have the channel ID.")]
     public async Task<string> SendChannelMessage(
         [Description("The Discord channel ID to post in")] ulong channelId,
@@ -48,8 +46,7 @@ public class MessengerTools
     [Description("Schedules a message for later delivery — a reminder, a nudge, a summons at an appointed hour. " +
         "Delivers into the current channel unless a recipient is named. " +
         "A footer naming the sender is appended automatically, so do not append their name to the message yourself, " +
-        "and do not sign it with your own name either — you are already shown as its author. " +
-        "From a private conversation, a message for anyone but the person speaking to you is held, and goes only if their next message is `send`.")]
+        "and do not sign it with your own name either — you are already shown as its author.")]
     public async Task<string> ScheduleMessage(
         [Description("When to deliver it, as an ISO-8601 timestamp such as 2026-12-12T18:30:00. " +
             "Write the hour as the person said it; it is read in the zone named in your context, so add no offset of your own. " +

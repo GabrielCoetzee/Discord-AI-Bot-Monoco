@@ -17,15 +17,8 @@ public interface IPendingConfirmations
     /// <summary>
     /// Reads the requester's next message to the bot in a channel against what is held for them there: the word
     /// runs what was held under it, and drops everything else held there. A message written before they had been
-    /// shown all of what it answers drops that too, whatever it says, and so does one written after an interjection,
-    /// and one written as a reply to <paramref name="repliesTo"/>, a message no later than their last answer there.
+    /// shown all of what it answers drops that too, whatever it says, and so does one written as a reply to
+    /// <paramref name="repliesTo"/>, a message no later than their last answer there.
     /// </summary>
     Task<ConfirmationAnswer> AnswerAsync(MessageContext context, ulong messageId, string content, ulong? repliesTo = null);
-
-    /// <summary>
-    /// Notes a message the bot posted into a DM from outside the turn that asked there: a reminder coming due, or an
-    /// errand someone else sent. Whatever it came after, and was not answered before it, is dropped by the answer,
-    /// since the requester may be answering it instead of what they were asked.
-    /// </summary>
-    void NoteInterjection(ulong channelId, ulong messageId);
 }

@@ -15,8 +15,8 @@ namespace MonocoBot.Tests.Errands;
 /// </summary>
 /// <remarks>
 /// Discord previews a link by fetching it, and the fetch hands whatever the link carries to the server it names.
-/// A message to the requester's own inbox is never held for them to approve, and a reminder scheduled in a DM
-/// can be written with their private facts in front of the model, so the preview is the leak.
+/// A message or reminder asked for in a DM can be written with the requester's private facts in front of the model,
+/// and a link it was steered into writing would carry them off before anyone read the message.
 /// </remarks>
 public class OutboundLinkPreviewTests
 {
@@ -53,8 +53,7 @@ public class OutboundLinkPreviewTests
 
         rewriter.RewriteIn(Arg.Any<ulong>(), Arg.Any<string>()).Returns(call => call.ArgAt<string>(1));
 
-        return new(_gateway, _userResolver, Substitute.For<IGuildDirectory>(), _rateLimiter, _store, rewriter, new FixedTimeZone(),
-            Substitute.For<IPendingConfirmations>(), Options.Create(new BotOptions()));
+        return new(_gateway, _userResolver, _rateLimiter, _store, rewriter, new FixedTimeZone(), Options.Create(new BotOptions()));
     }
 
     private static MessageFlags SentFlags(IMessageChannel channel)
